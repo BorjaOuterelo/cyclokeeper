@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -186,6 +187,10 @@ func TestKeyIsRequired(t *testing.T) {
 		"empty bearer": {"Authorization", "Bearer ", false},
 		"bearer":       {"Authorization", "Bearer " + testKey, true},
 		"api key":      {"X-Api-Key", testKey, true},
+		"plain key":    {"Authorization", testKey, true},
+		"plain wrong":  {"Authorization", "nope", false},
+		"auth token":   {"X-Auth-Token", testKey, true},
+		"stray spaces": {"X-Api-Key", " " + testKey + " ", true},
 	} {
 		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, srv.URL+"/mcp", strings.NewReader(body))
 		if err != nil {
@@ -202,6 +207,17 @@ func TestKeyIsRequired(t *testing.T) {
 		if allowed := res.StatusCode != http.StatusUnauthorized; allowed != tc.allowed {
 			t.Errorf("%s: status %d", name, res.StatusCode)
 		}
+	}
+}
+
+func TestRejectionsAreLoggedWithoutTheKey(t *testing.T) {
+	var buf strings.Builder
+	h := New(Options{Key: testKey, Logger: slog.New(slog.NewTextHandler(&buf, nil))})
+	req := httptest.NewRequest(http.MethodPost, "/mcp", nil)
+	req.Header.Set("Authorization", "Bearer wrong-secret")
+	h.ServeHTTP(httptest.NewRecorder(), req)
+	if got := buf.String(); !strings.Contains(got, "key_header=Authorization") || strings.Contains(got, "wrong-secret") {
+		t.Errorf("log = %s", got)
 	}
 }
 

@@ -52,20 +52,34 @@ func New(o Options) http.Handler {
 	return mux
 }
 
-// requireKey accepts the key as "Authorization: Bearer KEY" or "X-Api-Key: KEY".
+// requireKey lets a request through only if it carries the key.
 func requireKey(key string, log *slog.Logger, next http.Handler) http.Handler {
 	want := sha256.Sum256([]byte(key))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		got := r.Header.Get("X-Api-Key")
-		if scheme, token, ok := strings.Cut(r.Header.Get("Authorization"), " "); ok && strings.EqualFold(scheme, "Bearer") {
-			got = strings.TrimSpace(token)
-		}
+		header, got := presentedKey(r)
 		sum := sha256.Sum256([]byte(got))
 		if len(key) < MinKeyLength || subtle.ConstantTimeCompare(sum[:], want[:]) != 1 {
-			log.Warn("rejected request without a valid key", "remote", r.RemoteAddr, "forwarded_for", r.Header.Get("X-Forwarded-For"))
+			log.Warn("rejected request without a valid key", "key_header", header, "key_length", len(got),
+				"remote", r.RemoteAddr, "forwarded_for", r.Header.Get("X-Forwarded-For"))
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// presentedKey finds the key in the headers assistants commonly use, and says
+// which one it was in. Authorization works with or without "Bearer".
+func presentedKey(r *http.Request) (header, key string) {
+	for _, h := range []string{"Authorization", "X-Api-Key", "X-Auth-Token"} {
+		v := strings.TrimSpace(r.Header.Get(h))
+		if v == "" {
+			continue
+		}
+		if scheme, token, ok := strings.Cut(v, " "); ok && h == "Authorization" && strings.EqualFold(scheme, "Bearer") {
+			v = strings.TrimSpace(token)
+		}
+		return h, v
+	}
+	return "none", ""
 }
