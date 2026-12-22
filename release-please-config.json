@@ -6,6 +6,7 @@
       "package-name": "cyclokeeper",
       "include-component-in-tag": false,
       "bump-minor-pre-major": true,
+      "extra-files": ["compose.yaml"],
       "initial-version": "0.1.0"
     }
   }

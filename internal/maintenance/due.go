@@ -29,6 +29,9 @@ type Job struct {
 	EveryDays  int
 	Notes      string
 	Paused     bool
+	// PartType makes the job follow the part of this type fitted to the bike:
+	// it counts that part's km, and each part keeps its own service record.
+	PartType string
 }
 
 // Validate reports whether the job can be scheduled.
@@ -44,6 +47,9 @@ func (j Job) Validate() error {
 	if j.EveryKm == 0 && j.EveryHours == 0 && j.EveryDays == 0 {
 		return errors.New("a job needs at least one interval: km, hours or days")
 	}
+	if j.PartType != "" && j.EveryHours > 0 {
+		return errors.New("a job that follows a part can count km and days, not hours")
+	}
 	return nil
 }
 
@@ -56,6 +62,9 @@ type Service struct {
 	OdometerKm *float64
 	Cost       *float64
 	Note       string
+	PartID     *int64   // set when the job follows a part
+	PartKm     *float64 // the part's total km when it was done
+	Part       string   // the part's label, filled in when reading
 }
 
 // Reading is the usage known right now. Nil means unknown.
