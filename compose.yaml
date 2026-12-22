@@ -1,0 +1,19 @@
+services:
+  cyclokeeper:
+    image: ghcr.io/borjaouterelo/cyclokeeper:0.1
+    container_name: cyclokeeper
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      # Only this machine can connect. Put an HTTPS reverse proxy in front.
+      - "127.0.0.1:8090:8080"
+    volumes:
+      - cyclokeeper:/data
+    # SQLite needs somewhere for temporary files on a read-only system.
+    tmpfs: [/tmp]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 128m
+volumes:
+  cyclokeeper:
