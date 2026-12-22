@@ -46,7 +46,7 @@ Then point an HTTPS reverse proxy at `http://127.0.0.1:8090`. For a Synology NAS
 ### Connect Claude
 
 1. Connect [Strava](https://support.strava.com/en-us/articles/15401531-how-do-i-connect-strava-to-an-ai-assistant) under **Customize → Connectors**. This needs a Strava subscription.
-2. Add a custom connector with the address `https://your-domain.example/mcp`. Choose request headers for authentication, with the header `x-api-key` and your key as the value.
+2. Add a custom connector with the address `https://your-domain.example/mcp`. Choose request headers for authentication, with the header `x-api-key` and your key as the value. If it can't connect, `docker logs cyclokeeper` shows whether a key arrived and in which header.
 
 For Claude Code:
 
