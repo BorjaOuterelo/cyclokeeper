@@ -43,6 +43,33 @@ CREATE TABLE services (
 	note        TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX services_by_job ON services (job_id, done_on DESC, id DESC);
+`, `
+CREATE TABLE parts (
+	id         INTEGER PRIMARY KEY,
+	type       TEXT NOT NULL,
+	name       TEXT NOT NULL DEFAULT '',
+	brand      TEXT NOT NULL DEFAULT '',
+	model      TEXT NOT NULL DEFAULT '',
+	notes      TEXT NOT NULL DEFAULT '',
+	weight_kg  REAL NOT NULL DEFAULT 0,
+	replace_km REAL NOT NULL DEFAULT 0,
+	retired    INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE part_uses (
+	id          INTEGER PRIMARY KEY,
+	part_id     INTEGER NOT NULL REFERENCES parts(id) ON DELETE CASCADE,
+	bike_id     INTEGER NOT NULL REFERENCES bikes(id),
+	fitted_on   TEXT,
+	fitted_km   REAL,
+	removed_on  TEXT,
+	distance_km REAL,
+	CHECK (distance_km IS NOT NULL OR fitted_km IS NOT NULL)
+);
+CREATE UNIQUE INDEX one_open_use_per_part ON part_uses (part_id) WHERE distance_km IS NULL;
+ALTER TABLE jobs ADD COLUMN part_type TEXT NOT NULL DEFAULT '';
+ALTER TABLE services ADD COLUMN part_id INTEGER REFERENCES parts(id) ON DELETE CASCADE;
+ALTER TABLE services ADD COLUMN part_km REAL;
+CREATE INDEX services_by_part ON services (part_id) WHERE part_id IS NOT NULL;
 `}
 
 // Store is safe for concurrent use.
@@ -129,6 +156,7 @@ type JobChange struct {
 	EveryDays  *int
 	Notes      *string
 	Paused     *bool
+	PartType   *string // "" stops following a part
 }
 
 // SaveJob creates the job, or changes it if the bike already has one by that name.
@@ -136,12 +164,8 @@ func (s *Store) SaveJob(ctx context.Context, c JobChange) (maintenance.Job, erro
 	c.Name = strings.TrimSpace(c.Name)
 	var saved maintenance.Job
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
-		var bikeID int64
-		var bike string
-		err := tx.QueryRowContext(ctx, "SELECT id, name FROM bikes WHERE name = ?", strings.TrimSpace(c.Bike)).Scan(&bikeID, &bike)
-		if errors.Is(err, sql.ErrNoRows) {
-			return fmt.Errorf("bike %q: %w", c.Bike, ErrNotFound)
-		} else if err != nil {
+		bikeID, bike, err := findBike(ctx, tx, c.Bike)
+		if err != nil {
 			return err
 		}
 		j, err := findJob(ctx, tx, bike, c.Name)
@@ -155,20 +179,35 @@ func (s *Store) SaveJob(ctx context.Context, c JobChange) (maintenance.Job, erro
 		set(&j.EveryDays, c.EveryDays)
 		set(&j.Notes, c.Notes)
 		set(&j.Paused, c.Paused)
+		set(&j.PartType, c.PartType)
+		if j.PartType != "" {
+			if j.PartType, err = maintenance.ParsePartType(j.PartType); err != nil {
+				return err
+			}
+		}
 		if err := j.Validate(); err != nil {
 			return err
 		}
 		saved = j
 		return tx.QueryRowContext(ctx, `
-			INSERT INTO jobs (bike_id, name, every_km, every_hours, every_days, notes, paused)
-			VALUES (?, ?, ?, ?, ?, ?, ?)
+			INSERT INTO jobs (bike_id, name, every_km, every_hours, every_days, notes, paused, part_type)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT (bike_id, name) DO UPDATE SET
 				every_km = excluded.every_km, every_hours = excluded.every_hours,
-				every_days = excluded.every_days, notes = excluded.notes, paused = excluded.paused
+				every_days = excluded.every_days, notes = excluded.notes, paused = excluded.paused,
+				part_type = excluded.part_type
 			RETURNING id`,
-			bikeID, j.Name, j.EveryKm, j.EveryHours, j.EveryDays, j.Notes, j.Paused).Scan(&saved.ID)
+			bikeID, j.Name, j.EveryKm, j.EveryHours, j.EveryDays, j.Notes, j.Paused, j.PartType).Scan(&saved.ID)
 	})
 	return saved, err
+}
+
+func findBike(ctx context.Context, tx *sql.Tx, name string) (id int64, official string, err error) {
+	err = tx.QueryRowContext(ctx, "SELECT id, name FROM bikes WHERE name = ?", strings.TrimSpace(name)).Scan(&id, &official)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = fmt.Errorf("bike %q: %w", name, ErrNotFound)
+	}
+	return
 }
 
 func set[T any](dst *T, v *T) {
@@ -177,11 +216,11 @@ func set[T any](dst *T, v *T) {
 	}
 }
 
-const selectJobs = `SELECT j.id, b.name, j.name, j.every_km, j.every_hours, j.every_days, j.notes, j.paused
+const selectJobs = `SELECT j.id, b.name, j.name, j.every_km, j.every_hours, j.every_days, j.notes, j.paused, j.part_type
 	FROM jobs j JOIN bikes b ON b.id = j.bike_id `
 
 func scanJob(r *sql.Rows) (j maintenance.Job, err error) {
-	err = r.Scan(&j.ID, &j.Bike, &j.Name, &j.EveryKm, &j.EveryHours, &j.EveryDays, &j.Notes, &j.Paused)
+	err = r.Scan(&j.ID, &j.Bike, &j.Name, &j.EveryKm, &j.EveryHours, &j.EveryDays, &j.Notes, &j.Paused, &j.PartType)
 	return
 }
 
@@ -208,27 +247,40 @@ func (s *Store) LogService(ctx context.Context, v maintenance.Service) (maintena
 		if job, err = findJob(ctx, tx, v.Bike, v.Job); err != nil {
 			return err
 		}
-		if job.EveryKm > 0 && v.OdometerKm == nil {
+		if job.PartType != "" {
+			if err := attachPart(ctx, tx, job, &v); err != nil {
+				return err
+			}
+		} else if v.PartID != nil || v.PartKm != nil {
+			return fmt.Errorf("%q does not follow a part; set its part_type first", job.Name)
+		} else if job.EveryKm > 0 && v.OdometerKm == nil {
 			return fmt.Errorf("%q counts km, so the odometer of %s when it was done is required", job.Name, job.Bike)
 		}
 		if v.OdometerKm != nil && *v.OdometerKm < 0 {
 			return errors.New("odometer cannot be negative")
 		}
 		v.Bike, v.Job = job.Bike, job.Name
-		return tx.QueryRowContext(ctx, `INSERT INTO services (job_id, done_on, odometer_km, cost, note)
-			VALUES (?, ?, ?, ?, ?) RETURNING id`,
-			job.ID, v.DoneOn.Format(maintenance.DateLayout), v.OdometerKm, v.Cost, v.Note).Scan(&v.ID)
+		return tx.QueryRowContext(ctx, `INSERT INTO services (job_id, done_on, odometer_km, cost, note, part_id, part_km)
+			VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+			job.ID, v.DoneOn.Format(maintenance.DateLayout), v.OdometerKm, v.Cost, v.Note, v.PartID, v.PartKm).Scan(&v.ID)
 	})
 	return v, job, err
 }
 
-const selectServices = `SELECT s.id, b.name, j.name, s.done_on, s.odometer_km, s.cost, s.note
-	FROM services s JOIN jobs j ON j.id = s.job_id JOIN bikes b ON b.id = j.bike_id `
+const selectServices = `SELECT s.id, b.name, j.name, s.done_on, s.odometer_km, s.cost, s.note,
+		s.part_id, s.part_km, p.type, p.name, p.brand, p.model
+	FROM services s JOIN jobs j ON j.id = s.job_id JOIN bikes b ON b.id = j.bike_id
+	LEFT JOIN parts p ON p.id = s.part_id `
 
 func scanService(r *sql.Rows) (v maintenance.Service, err error) {
 	var doneOn string
-	if err = r.Scan(&v.ID, &v.Bike, &v.Job, &doneOn, &v.OdometerKm, &v.Cost, &v.Note); err != nil {
+	var kind, name, brand, model sql.NullString
+	if err = r.Scan(&v.ID, &v.Bike, &v.Job, &doneOn, &v.OdometerKm, &v.Cost, &v.Note,
+		&v.PartID, &v.PartKm, &kind, &name, &brand, &model); err != nil {
 		return
+	}
+	if v.PartID != nil {
+		v.Part = maintenance.Part{Type: kind.String, Name: name.String, Brand: brand.String, Model: model.String}.Label()
 	}
 	v.DoneOn, err = time.Parse(maintenance.DateLayout, doneOn)
 	return
