@@ -9,4 +9,4 @@ You need DSM 7.2 or later with **Container Manager**, a domain name pointing at 
 3. **Get a certificate.** In **Control Panel → Security → Certificate**, add a Let's Encrypt certificate for the hostname. A separate certificate leaves the ones your other services use untouched. Then, under **Settings**, choose it for the hostname.
 4. **Check it.** From outside your home network, `https://your-hostname/healthz` should answer `ok`, and `/mcp` should answer `unauthorized`.
 
-To update, change the version in `compose.yaml` if needed, then run `docker compose pull && docker compose up -d`.
+To update, download the new `compose.yaml`, then run `docker compose pull && docker compose up -d`.
