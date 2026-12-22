@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.0](https://github.com/BorjaOuterelo/cyclokeeper/compare/v0.1.1...v0.2.0) (2026-12-22)
+
+
+### Features
+
+* track parts, chain rotation and replacement reminders ([#4](https://github.com/BorjaOuterelo/cyclokeeper/issues/4)) ([efe7579](https://github.com/BorjaOuterelo/cyclokeeper/commit/efe7579e2954c065f4236920158e939063794375))
+
 ## [0.1.1](https://github.com/BorjaOuterelo/cyclokeeper/compare/v0.1.0...v0.1.1) (2026-12-22)
 
 
