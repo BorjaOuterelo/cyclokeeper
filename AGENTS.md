@@ -1,0 +1,37 @@
+# Cyclokeeper
+
+Self-hosted MCP server for bike maintenance and parts. Go, SQLite, one user, one access key. Read `docs/design.md` before changing behaviour.
+
+## Commands
+
+```sh
+go test -race ./...
+go test ./internal/store -run TestRotatingTwoChains   # one test
+golangci-lint run
+CYCLOKEEPER_KEY=$(openssl rand -hex 32) go run ./cmd/cyclokeeper
+```
+
+## Layout
+
+- `internal/maintenance`: the rules for what is due and how km add up. No I/O. Put logic here first.
+- `internal/store`: SQLite. Enforces what may be saved.
+- `internal/server`: MCP tools and the key check. Thin. The `instructions` text in `tools.go` and the `jsonschema` tags are what the assistant reads, so treat them as part of the interface.
+- `cmd/cyclokeeper`: settings and startup.
+
+## Rules
+
+- **Never connect to Strava or any ride API.** Strava forbids third-party MCP servers over its data. The assistant passes readings in.
+- **Never store current readings.** Only the odometer logged with a service or part change is kept.
+- **The code decides what is due**, not the model. Return a status, not raw numbers to interpret.
+- **Fail loudly on unknown names.** A silent skip hides a due job.
+- **Never edit a released migration.** Append one to `migrations` in `internal/store/store.go`, with an upgrade test.
+- **Never log the access key** or accept it in a URL.
+- No cgo: the image is a static binary with no shell.
+- Tests, docs and examples use made-up bikes, distances and hosts.
+
+## Changes
+
+- Add a test with each behaviour change. Tool behaviour is tested through real MCP calls in `internal/server`.
+- A new or changed tool also needs the README table.
+- Work on a branch. PR titles follow Conventional Commits and become the squash commit.
+- Don't edit `CHANGELOG.md` or version numbers. release-please does.
