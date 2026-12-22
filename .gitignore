@@ -1,0 +1,5 @@
+*.db
+*.db-journal
+.env
+/cyclokeeper
+/dist/
