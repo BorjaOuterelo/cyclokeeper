@@ -1,6 +1,7 @@
 package scripts
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -82,6 +83,10 @@ func TestUpdate(t *testing.T) {
 				return string(out), err
 			}
 			out, err := run()
+			// Status 2 tells watch.sh that trying again is no use.
+			if exit := new(exec.ExitError); c.fails && errors.As(err, &exit) && (exit.ExitCode() == 2) != c.stopped {
+				t.Errorf("exit status %d", exit.ExitCode())
+			}
 			if (err != nil) != c.fails || !strings.Contains(out, c.output) || (c.output == "" && out != "") {
 				t.Errorf("error %v, output %q", err, out)
 			}
