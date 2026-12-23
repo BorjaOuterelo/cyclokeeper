@@ -43,6 +43,7 @@ type Fit struct {
 	Bike       string
 	On         *time.Time // nil if unknown, such as parts the bike came with
 	OdometerKm float64
+	TrainerKm  *float64 // odometer of the bike's trainer, required if it has one and the part wears there
 	// KeepPrevious shelves the part it replaces, to be used again. Otherwise
 	// that part is retired.
 	KeepPrevious bool
@@ -67,6 +68,9 @@ func (s *Store) FitPart(ctx context.Context, f Fit) (fitted maintenance.Part, re
 		if u, ok := part.Fitted(); ok {
 			return fmt.Errorf("%s is already on %s; remove it first", part.Label(), u.Bike)
 		}
+		if err := refuseOnTrainer(ctx, tx, bike, part.Type); err != nil {
+			return err
+		}
 		old, err := fittedPart(ctx, tx, bike, part.Type)
 		if err != nil {
 			return err
@@ -75,7 +79,7 @@ func (s *Store) FitPart(ctx context.Context, f Fit) (fitted maintenance.Part, re
 			if f.On == nil {
 				return fmt.Errorf("%s already has a %s, so the date of the change is required", bike, strings.ToLower(part.Type))
 			}
-			if err := closeUse(ctx, tx, *old, *f.On, f.OdometerKm, !f.KeepPrevious); err != nil {
+			if err := closeUses(ctx, tx, *old, *f.On, f.OdometerKm, f.TrainerKm, !f.KeepPrevious); err != nil {
 				return fmt.Errorf("%w; for a part used in the past, use add_past_part", err)
 			}
 			if replaced, err = onePart(ctx, tx, old.ID); err != nil {
@@ -84,6 +88,9 @@ func (s *Store) FitPart(ctx context.Context, f Fit) (fitted maintenance.Part, re
 		}
 		if _, err := tx.ExecContext(ctx, "INSERT INTO part_uses (part_id, bike_id, fitted_on, fitted_km) VALUES (?, ?, ?, ?)",
 			part.ID, bikeID, dateOrNil(f.On), f.OdometerKm); err != nil {
+			return err
+		}
+		if err := lendToTrainer(ctx, tx, part, bike, f.On, f.TrainerKm); err != nil {
 			return err
 		}
 		p, err := onePart(ctx, tx, part.ID)
@@ -96,9 +103,9 @@ func (s *Store) FitPart(ctx context.Context, f Fit) (fitted maintenance.Part, re
 }
 
 // RemovePart takes a part off its bike.
-func (s *Store) RemovePart(ctx context.Context, id int64, on time.Time, odometerKm float64, retire bool) (maintenance.Part, error) {
+func (s *Store) RemovePart(ctx context.Context, id int64, on time.Time, odometerKm float64, trainerKm *float64, retire bool) (maintenance.Part, error) {
 	return s.changePart(ctx, id, func(tx *sql.Tx, p maintenance.Part) error {
-		return closeUse(ctx, tx, p, on, odometerKm, retire)
+		return closeUses(ctx, tx, p, on, odometerKm, trainerKm, retire)
 	})
 }
 
@@ -227,22 +234,36 @@ func upsertPart(ctx context.Context, tx *sql.Tx, ref PartRef) (maintenance.Part,
 	return p, err
 }
 
-func closeUse(ctx context.Context, tx *sql.Tx, p maintenance.Part, on time.Time, odometerKm float64, retire bool) error {
-	u, ok := p.Fitted()
-	if !ok {
+// closeUses takes a part off its bike, and off the trainer that bike is used on.
+func closeUses(ctx context.Context, tx *sql.Tx, p maintenance.Part, on time.Time, odometerKm float64, trainerKm *float64, retire bool) error {
+	if _, ok := p.Fitted(); !ok {
 		return fmt.Errorf("%s is not on a bike", p.Label())
 	}
-	if u.FittedOn != nil && on.Before(*u.FittedOn) {
-		return fmt.Errorf("%s was only fitted on %s", p.Label(), u.FittedOn.Format(maintenance.DateLayout))
-	}
-	if !(odometerKm >= *u.FittedKm) {
-		return fmt.Errorf("%s was fitted at %.1f km, so it cannot come off at %.1f km", p.Label(), *u.FittedKm, odometerKm)
-	}
-	if _, err := tx.ExecContext(ctx, "UPDATE part_uses SET removed_on = ?, distance_km = ? WHERE part_id = ? AND distance_km IS NULL",
-		on.Format(maintenance.DateLayout), odometerKm-*u.FittedKm, p.ID); err != nil {
+	now, err := p.At(odometerKm, trainerKm)
+	if err != nil {
 		return err
 	}
-	_, err := tx.ExecContext(ctx, "UPDATE parts SET retired = ? WHERE id = ?", retire, p.ID)
+	for _, u := range p.Uses {
+		if u.DistanceKm != nil {
+			continue
+		}
+		if err := closeUse(ctx, tx, p, u, on, *now.Get(u.Bike)); err != nil {
+			return err
+		}
+	}
+	_, err = tx.ExecContext(ctx, "UPDATE parts SET retired = ? WHERE id = ?", retire, p.ID)
+	return err
+}
+
+func closeUse(ctx context.Context, tx *sql.Tx, p maintenance.Part, u maintenance.Use, on time.Time, odometerKm float64) error {
+	if u.FittedOn != nil && on.Before(*u.FittedOn) {
+		return fmt.Errorf("%s was only fitted to %s on %s", p.Label(), u.Bike, u.FittedOn.Format(maintenance.DateLayout))
+	}
+	if !(odometerKm >= *u.FittedKm) {
+		return fmt.Errorf("%s was fitted to %s at %.1f km, so it cannot come off at %.1f km", p.Label(), u.Bike, *u.FittedKm, odometerKm)
+	}
+	_, err := tx.ExecContext(ctx, "UPDATE part_uses SET removed_on = ?, distance_km = ? WHERE id = ?",
+		on.Format(maintenance.DateLayout), odometerKm-*u.FittedKm, u.ID)
 	return err
 }
 
@@ -282,14 +303,20 @@ func attachPart(ctx context.Context, tx *sql.Tx, job maintenance.Job, v *mainten
 	if fitted && v.OdometerKm == nil {
 		return fmt.Errorf("the odometer of %s when it was done is required", u.Bike)
 	}
-	km, err := p.Km(v.OdometerKm)
+	var now maintenance.Odometers
+	if fitted {
+		if now, err = p.At(*v.OdometerKm, v.TrainerKm); err != nil {
+			return err
+		}
+	}
+	km, err := p.Km(now)
 	v.PartKm = &km
 	return err
 }
 
 func fittedPart(ctx context.Context, tx *sql.Tx, bike, kind string) (*maintenance.Part, error) {
 	parts, err := loadParts(ctx, tx, `WHERE p.type = ? AND p.id IN (
-		SELECT u.part_id FROM part_uses u JOIN bikes b ON b.id = u.bike_id WHERE u.distance_km IS NULL AND b.name = ?)`, kind, bike)
+		SELECT u.part_id FROM part_uses u JOIN bikes b ON b.id = u.bike_id WHERE u.distance_km IS NULL AND NOT u.borrowed AND b.name = ?)`, kind, bike)
 	if err != nil || len(parts) == 0 {
 		return nil, err
 	}
@@ -323,7 +350,7 @@ func loadParts(ctx context.Context, q querier, where string, args ...any) ([]mai
 	// Uses without a date come first: those parts were there from the start.
 	uses, err := collect(ctx, q, func(r *sql.Rows) (u use, err error) {
 		var fitted, removed sql.NullString
-		if err = r.Scan(&u.partID, &u.Bike, &fitted, &u.FittedKm, &removed, &u.DistanceKm); err != nil {
+		if err = r.Scan(&u.partID, &u.ID, &u.Bike, &fitted, &u.FittedKm, &removed, &u.DistanceKm, &u.Borrowed); err != nil {
 			return
 		}
 		if u.FittedOn, err = parseDate(fitted); err != nil {
@@ -331,7 +358,7 @@ func loadParts(ctx context.Context, q querier, where string, args ...any) ([]mai
 		}
 		u.RemovedOn, err = parseDate(removed)
 		return
-	}, `SELECT u.part_id, b.name, u.fitted_on, u.fitted_km, u.removed_on, u.distance_km
+	}, `SELECT u.part_id, u.id, b.name, u.fitted_on, u.fitted_km, u.removed_on, u.distance_km, u.borrowed
 		FROM part_uses u JOIN bikes b ON b.id = u.bike_id
 		ORDER BY u.distance_km IS NULL, u.fitted_on, u.removed_on, u.id`)
 	if err != nil {

@@ -71,6 +71,16 @@ A job can follow a part instead of the bike. Set waxing up that way and each cha
 
 To bring in a parts list from Strava, open the bike's page there, copy the table and paste it into the chat with "add these parts to Cyclokeeper".
 
+### Indoor trainers
+
+Add the trainer as a bike, with the same name as in Strava, and say which bike you use on it:
+
+> The road bike goes on the Turbo.
+
+The chain, chainrings, derailleurs, pedals and other parts that work indoors then count the km of both. Tyres, brakes and the bike's own cassette count only the road, because the rear wheel is off. The trainer can have its own cassette. This suits direct-drive trainers, where the bike replaces its rear wheel with the trainer.
+
+Distances in virtual rides are an estimate of the wear, not a measurement.
+
 ### Daily reminder
 
 In an assistant that can run scheduled tasks with your connectors, schedule this once a day:
@@ -93,6 +103,7 @@ In an assistant that can run scheduled tasks with your connectors, schedule this
 | `remove_part` | Takes a part off |
 | `add_past_part` | Records a part's earlier use |
 | `update_part` | Changes a part's details or replacement reminder |
+| `set_trainer` | Says which bike is used on an indoor trainer |
 | `delete_part` | Removes a part entered by mistake |
 
 ## Settings

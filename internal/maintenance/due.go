@@ -65,6 +65,7 @@ type Service struct {
 	PartID     *int64   // set when the job follows a part
 	PartKm     *float64 // the part's total km when it was done
 	Part       string   // the part's label, filled in when reading
+	TrainerKm  *float64 // the trainer's odometer, only used to work out PartKm and not kept
 }
 
 // Reading is the usage known right now. Nil means unknown.

@@ -70,6 +70,12 @@ ALTER TABLE jobs ADD COLUMN part_type TEXT NOT NULL DEFAULT '';
 ALTER TABLE services ADD COLUMN part_id INTEGER REFERENCES parts(id) ON DELETE CASCADE;
 ALTER TABLE services ADD COLUMN part_km REAL;
 CREATE INDEX services_by_part ON services (part_id) WHERE part_id IS NOT NULL;
+`, `
+ALTER TABLE bikes ADD COLUMN trainer_for INTEGER REFERENCES bikes(id);
+CREATE UNIQUE INDEX one_trainer_per_bike ON bikes (trainer_for) WHERE trainer_for IS NOT NULL;
+ALTER TABLE part_uses ADD COLUMN borrowed INTEGER NOT NULL DEFAULT 0;
+DROP INDEX one_open_use_per_part;
+CREATE UNIQUE INDEX one_open_use_per_part ON part_uses (part_id, borrowed) WHERE distance_km IS NULL;
 `}
 
 // Store is safe for concurrent use.
@@ -182,6 +188,9 @@ func (s *Store) SaveJob(ctx context.Context, c JobChange) (maintenance.Job, erro
 		set(&j.PartType, c.PartType)
 		if j.PartType != "" {
 			if j.PartType, err = maintenance.ParsePartType(j.PartType); err != nil {
+				return err
+			}
+			if err := refuseOnTrainer(ctx, tx, bike, j.PartType); err != nil {
 				return err
 			}
 		}

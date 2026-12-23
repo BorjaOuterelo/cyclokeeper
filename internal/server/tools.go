@@ -27,6 +27,7 @@ To log work, get the bike's odometer first and call log_service once per job. Fo
 Parts:
 - fit_part puts a part on and takes off the one it replaces. Set keep_previous if that one will be used again, as with chains in rotation. To put a shelved part back, give its part_id from list_parts.
 - A job with part_type follows the part of that type now on the bike and counts that part's km. Use it for chain waxing and chain wear. After waxing a chain that is off the bike, log it with its part_id.
+- An indoor trainer is listed as a bike of its own. set_trainer says which bike is used on it. The chain and other parts that work indoors then count the km of both, while tyres, brakes and the bike's own cassette do not. list_jobs shows the trainers. Always give list_due and list_parts the trainer's odometer too, and give trainer_odometer_km when fitting, removing or servicing those parts. Keep their jobs on the bike, not on the trainer.
 - Waxing or cleaning a chain does not make it a new part.
 - To move a parts list in from elsewhere, use fit_part for parts on the bike now and add_past_part for finished ones. The odometer when a current part was fitted is the bike's total km minus the part's km.
 - Translate part types and use the English names. Tyres are "Front Tire" and "Rear Tire".
@@ -45,10 +46,12 @@ type Store interface {
 	Parts(ctx context.Context) ([]maintenance.Part, error)
 	PartServices(ctx context.Context) ([]maintenance.Service, error)
 	FitPart(ctx context.Context, f store.Fit) (maintenance.Part, *maintenance.Part, error)
-	RemovePart(ctx context.Context, id int64, on time.Time, odometerKm float64, retire bool) (maintenance.Part, error)
+	RemovePart(ctx context.Context, id int64, on time.Time, odometerKm float64, trainerKm *float64, retire bool) (maintenance.Part, error)
 	AddPastUse(ctx context.Context, u store.PastUse) (maintenance.Part, error)
 	UpdatePart(ctx context.Context, id int64, c store.PartChange) (maintenance.Part, error)
 	DeletePart(ctx context.Context, id int64) (maintenance.Part, error)
+	Trainers(ctx context.Context) ([]store.Trainer, error)
+	SetTrainer(ctx context.Context, trainer, bike string, on time.Time, trainerKm float64) error
 	Ping(ctx context.Context) error
 }
 
@@ -91,9 +94,15 @@ func toServiceOut(v maintenance.Service) serviceOut {
 
 type empty struct{}
 
+type trainerOut struct {
+	Trainer string `json:"trainer"`
+	Bike    string `json:"bike" jsonschema:"the bike used on it"`
+}
+
 type listJobsOut struct {
-	Bikes []string `json:"bikes"`
-	Jobs  []jobOut `json:"jobs"`
+	Bikes    []string     `json:"bikes"`
+	Trainers []trainerOut `json:"trainers,omitempty"`
+	Jobs     []jobOut     `json:"jobs"`
 }
 
 func (t *tools) listJobs(ctx context.Context, _ *mcp.CallToolRequest, _ empty) (*mcp.CallToolResult, listJobsOut, error) {
@@ -106,7 +115,14 @@ func (t *tools) listJobs(ctx context.Context, _ *mcp.CallToolRequest, _ empty) (
 	if err != nil {
 		return nil, out, err
 	}
+	trainers, err := t.store.Trainers(ctx)
+	if err != nil {
+		return nil, out, err
+	}
 	out.Bikes = append(out.Bikes, bikes...)
+	for _, l := range trainers {
+		out.Trainers = append(out.Trainers, trainerOut(l))
+	}
 	for _, j := range jobs {
 		out.Jobs = append(out.Jobs, toJobOut(j))
 	}
@@ -191,10 +207,10 @@ func (t *tools) listDue(ctx context.Context, _ *mcp.CallToolRequest, in listDueI
 			continue
 		}
 		if j.PartType != "" {
-			out.Jobs = append(out.Jobs, partJobDue(j, parts, partLast, odometers[key(j.Bike)], today))
+			out.Jobs = append(out.Jobs, partJobDue(j, parts, partLast, odometers, today))
 			continue
 		}
-		reading := maintenance.Reading{OdometerKm: odometers[key(j.Bike)]}
+		reading := maintenance.Reading{OdometerKm: odometers.Get(j.Bike)}
 		if h, ok := hours[key(j.Bike, j.Name)]; ok {
 			reading.Hours = &h
 		}
@@ -242,6 +258,7 @@ type logServiceIn struct {
 	Job        string   `json:"job" jsonschema:"job name from list_jobs"`
 	Date       string   `json:"date,omitempty" jsonschema:"day it was done, YYYY-MM-DD; today if omitted"`
 	OdometerKm *float64 `json:"odometer_km,omitempty" jsonschema:"total km on the bike when it was done; required for jobs counted in km"`
+	TrainerKm  *float64 `json:"trainer_odometer_km,omitempty" jsonschema:"total km on the bike's trainer at that moment; required if list_jobs shows a trainer for the bike and the part works on it"`
 	PartID     *int64   `json:"part_id,omitempty" jsonschema:"only for jobs that follow a part: which part, if not the one now on the bike"`
 	PartKm     *float64 `json:"part_km,omitempty" jsonschema:"only for jobs that follow a part: that part's total km when it was done, if the odometer cannot tell"`
 	Cost       *float64 `json:"cost,omitempty" jsonschema:"what it cost, if the user said"`
@@ -260,7 +277,7 @@ func (t *tools) logService(ctx context.Context, _ *mcp.CallToolRequest, in logSe
 	}
 	v, job, err := t.store.LogService(ctx, maintenance.Service{
 		Bike: in.Bike, Job: in.Job, DoneOn: doneOn, OdometerKm: in.OdometerKm, Cost: in.Cost, Note: in.Note,
-		PartID: in.PartID, PartKm: in.PartKm,
+		PartID: in.PartID, PartKm: in.PartKm, TrainerKm: in.TrainerKm,
 	})
 	if err != nil {
 		return nil, logServiceOut{}, err
@@ -366,6 +383,8 @@ func (t *tools) register(s *mcp.Server) {
 		Description: "Record a finished stretch of a part on a bike, for bringing in history. Give part_id to add it to a part already listed."}, t.addPastPart)
 	mcp.AddTool(s, &mcp.Tool{Name: "update_part", Annotations: edit,
 		Description: "Change a part's name, brand, model, notes, weight or replacement reminder, or retire a shelved part. Omitted fields keep their value."}, t.updatePart)
+	mcp.AddTool(s, &mcp.Tool{Name: "set_trainer", Annotations: edit,
+		Description: "Say which bike is used on an indoor trainer, so that its chain and other working parts also count the trainer's km. Omit bike when the trainer is no longer used."}, t.setTrainer)
 	mcp.AddTool(s, &mcp.Tool{Name: "delete_part", Annotations: edit,
 		Description: "Permanently delete a part entered by mistake, with its history and the services logged on it. To stop using a part, retire it instead."}, t.deletePart)
 }
