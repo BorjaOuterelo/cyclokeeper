@@ -189,7 +189,7 @@ func saveWork(ctx context.Context, tx *sql.Tx, v maintenance.Visit, others maint
 		case job.EveryKm > 0 && v.OdometerKm == nil:
 			return fmt.Errorf("%q counts km, so the odometer of %s when it was done is required", job.Name, v.Bike)
 		}
-		if err := resolveWax(ctx, tx, &w); err != nil {
+		if err := resolveWax(ctx, tx, v.DoneOn, &w); err != nil {
 			return err
 		}
 		if w.Measurements == nil {

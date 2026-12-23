@@ -142,15 +142,42 @@ func fitOne(ctx context.Context, tx *sql.Tx, f Fit) (fitted maintenance.Part, re
 	return *p, replaced, nil
 }
 
+// SetFit puts a set of parts on a bike.
+type SetFit struct {
+	Set, Bike  string
+	On         time.Time
+	OdometerKm float64
+	Others     maintenance.Odometers // as in Fit
+	PartIDs    []int64               // parts to give the name of the set first
+}
+
 // FitSet puts every part of a set, such as winter wheels with their tyres and
 // cassette, on a bike. What they replace goes to the shelf, along with the rest
 // of the set that was on.
-func (s *Store) FitSet(ctx context.Context, set, bike string, on time.Time, odometerKm float64, others maintenance.Odometers) (fitted, removed []maintenance.Part, err error) {
-	set = strings.TrimSpace(set)
+func (s *Store) FitSet(ctx context.Context, f SetFit) (fitted, removed []maintenance.Part, err error) {
+	set, bike, on, odometerKm, others := strings.TrimSpace(f.Set), f.Bike, f.On, f.OdometerKm, f.Others
+	if set == "" {
+		return nil, nil, errors.New("give the set a name, such as Winter wheels")
+	}
 	err = s.inOdometerTx(ctx, fmt.Sprintf("fit set %q on %s", set, bike), func(tx *sql.Tx) error {
 		_, bike, err := findBike(ctx, tx, bike)
 		if err != nil {
 			return err
+		}
+		for _, id := range f.PartIDs {
+			p, err := onePart(ctx, tx, id)
+			if err != nil {
+				return err
+			}
+			if p.Set != "" && !strings.EqualFold(p.Set, set) {
+				return fmt.Errorf("%s is in set %q; take it out with update_part first", p.Label(), p.Set)
+			}
+			if p.Retired {
+				return fmt.Errorf("%s is retired; bring it back with update_part first", p.Label())
+			}
+			if _, err := tx.ExecContext(ctx, "UPDATE parts SET set_name = ? WHERE id = ?", set, id); err != nil {
+				return err
+			}
 		}
 		all, err := loadParts(ctx, tx, "WHERE NOT p.retired")
 		if err != nil {
@@ -162,7 +189,7 @@ func (s *Store) FitSet(ctx context.Context, set, bike string, on time.Time, odom
 			if p.Set != "" && !slices.Contains(known, p.Set) {
 				known = append(known, p.Set)
 			}
-			if set == "" || !strings.EqualFold(p.Set, set) {
+			if !strings.EqualFold(p.Set, set) {
 				continue
 			}
 			if twin, ok := member[p.Type]; ok {

@@ -106,7 +106,7 @@ func (c Clash) String() string {
 }
 
 func fits(a, b Logged) bool {
-	days := daysBetween(*a.On, *b.On)
+	days := DaysBetween(*a.On, *b.On)
 	if days > 0 && b.Km <= a.Km-1 { // sources round differently
 		return false
 	}
@@ -167,7 +167,7 @@ func ClashesWith(some, known []Logged) []Clash {
 func Doubt(bike string, known []Logged) *Clash {
 	all := ofBike(bike, known)
 	for i := len(all) - 2; i >= 0; i-- {
-		if last := all[len(all)-1]; all[i].On != nil && daysBetween(*all[i].On, *last.On) > 0 && !fits(all[i], last) && all[i].Km > last.Km {
+		if last := all[len(all)-1]; all[i].On != nil && DaysBetween(*all[i].On, *last.On) > 0 && !fits(all[i], last) && all[i].Km > last.Km {
 			return &Clash{all[i], last}
 		}
 	}
@@ -177,9 +177,19 @@ func Doubt(bike string, known []Logged) *Clash {
 // WithDoubts corrects a result that rests on an odometer that may be wrong. It
 // can no longer say that all is well.
 func (r Result) WithDoubts(doubts []string) Result {
-	if r.Status == OK && len(doubts) > 0 {
-		r.Status = NeedsReading
-		r.Missing = append(r.Missing, doubts...)
+	if r.Status != OK {
+		return r
+	}
+	return r.Without(doubts)
+}
+
+// Without adds what is missing to be sure. What is due or soon still is.
+func (r Result) Without(missing []string) Result {
+	if len(missing) > 0 {
+		r.Missing = append(slices.Clone(r.Missing), missing...)
+		if r.Status == OK {
+			r.Status = NeedsReading
+		}
 	}
 	return r
 }
@@ -189,7 +199,7 @@ func (l Logged) Age(today time.Time) (days int, ok bool) {
 	if l.On == nil {
 		return 0, false
 	}
-	return daysBetween(*l.On, today), true
+	return DaysBetween(*l.On, today), true
 }
 
 // WithOld corrects a result that used odometers from before today. Km only go

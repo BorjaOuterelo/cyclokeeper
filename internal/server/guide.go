@@ -18,7 +18,7 @@ var guides embed.FS
 var guideTopics = []string{"services", "parts", "wet_rides", "wax"}
 
 type guideIn struct {
-	Topic string `json:"topic" jsonschema:"services, parts, wet_rides or wax"`
+	Topic guideTopic `json:"topic"`
 }
 
 type guideOut struct {
@@ -29,7 +29,7 @@ type guideOut struct {
 // server's resources, prompts or skills.
 func getGuide(_ context.Context, _ *mcp.CallToolRequest, in guideIn) (*mcp.CallToolResult, guideOut, error) {
 	for _, topic := range guideTopics {
-		if topic == key(in.Topic) {
+		if topic == string(in.Topic) {
 			text, err := guides.ReadFile("guides/" + topic + ".md")
 			return nil, guideOut{string(text)}, err
 		}

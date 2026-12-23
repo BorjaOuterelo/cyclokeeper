@@ -112,3 +112,63 @@ func (w Work) same(o Work) bool {
 	title := func(w Work) string { return strings.ToLower(strings.TrimSpace(w.Title)) }
 	return strings.EqualFold(w.Job, o.Job) && title(w) == title(o) && w.TopUp == o.TopUp && part(w.PartID) == part(o.PartID)
 }
+
+// Titled says if this is one-off work whose title means the same as a name.
+func (w Work) Titled(name string) bool {
+	return w.Title != "" && (strings.EqualFold(strings.TrimSpace(w.Title), strings.TrimSpace(name)) || len(SimilarNames(name, []string{w.Title})) > 0)
+}
+
+// Recap sums up how often something was done to a bike, or to one part of it.
+type Recap struct {
+	Bike, What, Part string
+	PartID           int64 // 0 if it was not noted on a part
+	Times            int
+	Last             time.Time
+	LastKm           *float64 // the odometer that day, or the part's km
+	AverageDays      int      // between one time and the next; 0 if done once
+	AverageKm        *float64
+}
+
+// Recaps sums up the work picked by a rule, latest first. visits come newest
+// first. Top-ups don't count, as they don't restart a job.
+func Recaps(visits []Visit, pick func(Work) bool) []Recap {
+	type record struct {
+		Recap
+		first   time.Time
+		firstKm *float64
+	}
+	var all []*record
+	for _, v := range visits {
+		for _, w := range v.Work {
+			if w.TopUp || !pick(w) {
+				continue
+			}
+			what, km, id := cmp.Or(w.Job, w.Title), v.OdometerKm, int64(0)
+			if w.PartID != nil {
+				id, km = *w.PartID, w.PartKm
+			}
+			i := slices.IndexFunc(all, func(r *record) bool {
+				return strings.EqualFold(r.What, what) && r.PartID == id && (id != 0 || r.Bike == v.Bike)
+			})
+			if i < 0 {
+				i = len(all)
+				all = append(all, &record{Recap: Recap{Bike: v.Bike, What: what, Part: w.Part, PartID: id, Last: v.DoneOn, LastKm: km}})
+			}
+			r := all[i]
+			r.Times++
+			r.first, r.firstKm = v.DoneOn, km
+		}
+	}
+	var out []Recap
+	for _, r := range all {
+		if n := r.Times - 1; n > 0 {
+			r.AverageDays = DaysBetween(r.first, r.Last) / n
+			if r.LastKm != nil && r.firstKm != nil && *r.LastKm >= *r.firstKm {
+				km := (*r.LastKm - *r.firstKm) / float64(n)
+				r.AverageKm = &km
+			}
+		}
+		out = append(out, r.Recap)
+	}
+	return out
+}

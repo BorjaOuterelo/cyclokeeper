@@ -1,7 +1,7 @@
 # Waxing and the wax in the pot
 
 - A pot is reused for many waxings, and each chain brings some dirt in. If the user waxes in a pot, offer to track it with save_wax: product, day it was filled, additives. If chains waxed in it are already logged, ask, then give past_job to count them.
-- Give wax_id with every waxing in a pot. With two pots, give the clean one the chain goes in last.
+- With one pot in use, log_service takes that wax and names it in assumed. With two, give wax_id: the clean one, which the chain goes in last. Give 0 if the chain was waxed elsewhere.
 - list_due says when to change the wax, if it has limits. Offer to set them from the maker's guidance for that product. If there is none, a common guide is 30 waxings or 8000 km on the road, and 5000 km off-road or in frequent rain.
 - Fresh wax in the same pot is a new filling: save_wax with replaces. Additives do not carry over, so ask what went in.
 - Record an additive with add, and its maker's limit in max_pieces. For example, Silca's StripChip takes one piece for each factory-new chain and at most 6 in a pot. Its EnduranceChip and SpeedChip go in once, 1 or 2 for each 250 g of wax.

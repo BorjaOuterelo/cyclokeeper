@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
@@ -16,42 +17,66 @@ type addBikeIn struct {
 	Name string `json:"name" jsonschema:"use the same name as in the user's ride source"`
 }
 
-func (t *tools) addBike(ctx context.Context, _ *mcp.CallToolRequest, in addBikeIn) (*mcp.CallToolResult, listJobsOut, error) {
-	if err := t.store.AddBike(ctx, in.Name); err != nil {
-		return nil, listJobsOut{}, err
+type savedBikeOut struct {
+	Bike bikeOut `json:"bike" jsonschema:"as it is saved now"`
+	listJobsOut
+}
+
+func (t *tools) savedBike(ctx context.Context, name string) (*mcp.CallToolResult, savedBikeOut, error) {
+	bikes, err := t.store.Bikes(ctx)
+	if err != nil {
+		return nil, savedBikeOut{}, err
 	}
-	return t.listJobs(ctx, nil, empty{})
+	var out savedBikeOut
+	for _, b := range bikes {
+		if key(b.Name) == key(name) {
+			out.Bike = toBikeOut(b)
+		}
+	}
+	_, out.listJobsOut, err = t.listJobs(ctx, nil, empty{})
+	return nil, out, err
+}
+
+func toBikeOut(b store.Bike) bikeOut {
+	return bikeOut{b.Name, b.Retired, b.Kind, b.Brand, b.Model, b.Year, b.Size, b.WeightKg, dateString(b.BoughtOn), b.Price, b.Seller, b.Notes}
+}
+
+func (t *tools) addBike(ctx context.Context, _ *mcp.CallToolRequest, in addBikeIn) (*mcp.CallToolResult, savedBikeOut, error) {
+	if err := t.store.AddBike(ctx, in.Name); err != nil {
+		return nil, savedBikeOut{}, err
+	}
+	return t.savedBike(ctx, in.Name)
 }
 
 type updateBikeIn struct {
-	Bike     string   `json:"bike" jsonschema:"bike name from list_jobs"`
-	NewName  *string  `json:"new_name,omitempty"`
-	Retired  *bool    `json:"retired,omitempty" jsonschema:"true stops its reminders and keeps its history; false brings it back"`
-	Kind     *string  `json:"kind,omitempty" jsonschema:"such as road, gravel, mountain, city or trainer"`
-	Brand    *string  `json:"brand,omitempty"`
-	Model    *string  `json:"model,omitempty"`
-	Year     *int     `json:"year,omitempty" jsonschema:"model year"`
-	Size     *string  `json:"size,omitempty" jsonschema:"frame size, such as 54 or M"`
-	WeightKg *float64 `json:"weight_kg,omitempty"`
-	BoughtOn string   `json:"bought_on,omitempty" jsonschema:"YYYY-MM-DD"`
-	Price    *float64 `json:"price,omitempty"`
-	Seller   *string  `json:"seller,omitempty" jsonschema:"where it was bought"`
-	Notes    *string  `json:"notes,omitempty" jsonschema:"anything worth knowing, such as colour, tyre pressures or bike fit; replaces the old notes"`
-	Clear    []string `json:"clear,omitempty" jsonschema:"fields to empty: bought_on, price"`
+	Bike     string      `json:"bike" jsonschema:"bike name from list_jobs"`
+	NewName  *string     `json:"new_name,omitempty"`
+	Retired  *bool       `json:"retired,omitempty" jsonschema:"true stops its reminders and keeps its history; false brings it back"`
+	Kind     *string     `json:"kind,omitempty" jsonschema:"such as road, gravel, mountain, city or trainer"`
+	Brand    *string     `json:"brand,omitempty"`
+	Model    *string     `json:"model,omitempty"`
+	Year     *int        `json:"year,omitempty" jsonschema:"model year"`
+	Size     *string     `json:"size,omitempty" jsonschema:"frame size, such as 54 or M"`
+	WeightKg *float64    `json:"weight_kg,omitempty"`
+	BoughtOn string      `json:"bought_on,omitempty" jsonschema:"YYYY-MM-DD"`
+	Price    *float64    `json:"price,omitempty"`
+	Seller   *string     `json:"seller,omitempty" jsonschema:"where it was bought"`
+	Notes    *string     `json:"notes,omitempty" jsonschema:"anything worth knowing, such as colour, tyre pressures or bike fit; replaces the old notes"`
+	Clear    []clearBike `json:"clear,omitempty" jsonschema:"fields to empty"`
 }
 
-func (t *tools) updateBike(ctx context.Context, _ *mcp.CallToolRequest, in updateBikeIn) (*mcp.CallToolResult, listJobsOut, error) {
+func (t *tools) updateBike(ctx context.Context, _ *mcp.CallToolRequest, in updateBikeIn) (*mcp.CallToolResult, savedBikeOut, error) {
 	bought, err := t.optionalDate(in.BoughtOn)
 	if err != nil {
-		return nil, listJobsOut{}, err
+		return nil, savedBikeOut{}, err
 	}
 	if err := t.store.UpdateBike(ctx, in.Bike, store.BikeChange{
 		NewName: in.NewName, Retired: in.Retired, Kind: in.Kind, Brand: in.Brand, Model: in.Model, Year: in.Year, Size: in.Size,
-		WeightKg: in.WeightKg, BoughtOn: bought, Price: in.Price, Seller: in.Seller, Notes: in.Notes, Clear: in.Clear,
+		WeightKg: in.WeightKg, BoughtOn: bought, Price: in.Price, Seller: in.Seller, Notes: in.Notes, Clear: texts(in.Clear),
 	}); err != nil {
-		return nil, listJobsOut{}, err
+		return nil, savedBikeOut{}, err
 	}
-	return t.listJobs(ctx, nil, empty{})
+	return t.savedBike(ctx, cmp.Or(deref(in.NewName), in.Bike))
 }
 
 type showBikeIn struct {
@@ -127,7 +152,7 @@ func (t *tools) showBike(ctx context.Context, _ *mcp.CallToolRequest, in showBik
 		return nil, out, err
 	}
 	b := bikes[slices.IndexFunc(bikes, func(b store.Bike) bool { return key(b.Name) == key(in.Bike) })]
-	out.Bike = bikeOut{b.Name, b.Retired, b.Kind, b.Brand, b.Model, b.Year, b.Size, b.WeightKg, dateString(b.BoughtOn), b.Price, b.Seller, b.Notes}
+	out.Bike = toBikeOut(b)
 
 	parts, err := t.store.Parts(ctx)
 	if err != nil {
@@ -206,4 +231,11 @@ func (t *tools) showBike(ctx context.Context, _ *mcp.CallToolRequest, in showBik
 		out.Diary = append(out.Diary, o)
 	}
 	return nil, out, nil
+}
+
+func deref[T any](p *T) (v T) {
+	if p != nil {
+		v = *p
+	}
+	return v
 }

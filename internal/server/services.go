@@ -101,10 +101,11 @@ type logServiceIn struct {
 }
 
 type logServiceOut struct {
-	Logged serviceOut `json:"logged"`
-	Jobs   []jobOut   `json:"jobs,omitempty" jsonschema:"the jobs that were done, with their intervals"`
-
-	Warnings []string `json:"warnings,omitempty" jsonschema:"ask the user about these"`
+	Logged   serviceOut `json:"logged"`
+	Jobs     []jobOut   `json:"jobs,omitempty" jsonschema:"the jobs that were done, with their intervals"`
+	Due      []dueOut   `json:"due,omitempty" jsonschema:"how those jobs stand now: tell the user when each is next, and whether a spare is ready"`
+	Assumed  []string   `json:"assumed,omitempty" jsonschema:"what was filled in for the user; tell them"`
+	Warnings []string   `json:"warnings,omitempty" jsonschema:"ask the user about these"`
 }
 
 func (t *tools) logService(ctx context.Context, _ *mcp.CallToolRequest, in logServiceIn) (*mcp.CallToolResult, logServiceOut, error) {
@@ -130,13 +131,28 @@ func (t *tools) logService(ctx context.Context, _ *mcp.CallToolRequest, in logSe
 		return nil, logServiceOut{}, err
 	}
 	out := logServiceOut{Logged: toServiceOut(v)}
-	jobs, err := t.store.Jobs(ctx)
+	for i, w := range v.Work {
+		if w.WaxID != nil && work[i].WaxID == nil {
+			out.Assumed = append(out.Assumed, fmt.Sprintf("%s was done with %s, the only wax in use. If it was another, correct the work with update_service and its wax_id, or 0 for none of those listed.", w.Job, w.Wax))
+		}
+	}
+	l, err := t.readLogbook(ctx, nil, nil)
 	if err != nil {
 		return nil, out, err
 	}
-	for _, j := range jobs {
+	for _, j := range l.jobs {
 		if j.Bike == v.Bike && slices.ContainsFunc(v.Work, func(w maintenance.Work) bool { return w.Job == j.Name }) {
 			out.Jobs = append(out.Jobs, toJobOut(j))
+			if !j.Paused && !l.retired[j.Bike] {
+				out.Due = append(out.Due, l.due(j, nil))
+			}
+		}
+	}
+	for _, d := range waxChangesDue(slices.DeleteFunc(l.waxes, func(x maintenance.Wax) bool {
+		return !slices.ContainsFunc(v.Work, func(w maintenance.Work) bool { return w.WaxID != nil && *w.WaxID == x.ID })
+	})) {
+		if d.Status != string(maintenance.OK) {
+			out.Due = append(out.Due, d)
 		}
 	}
 	past, err := t.store.History(ctx, store.VisitFilter{Bike: v.Bike})
@@ -147,19 +163,19 @@ func (t *tools) logService(ctx context.Context, _ *mcp.CallToolRequest, in logSe
 }
 
 type updateServiceIn struct {
-	ID             int64        `json:"id" jsonschema:"service id from get_history or log_service"`
-	Work           []workIn     `json:"work,omitempty" jsonschema:"replaces the whole list of work"`
-	Date           string       `json:"date,omitempty" jsonschema:"YYYY-MM-DD"`
-	OdometerKm     *float64     `json:"odometer_km,omitempty"`
-	OtherOdometers []odometerIn `json:"other_odometers,omitempty" jsonschema:"with work, total km at that moment of the bikes that share the part"`
-	DoneBy         *string      `json:"done_by,omitempty"`
-	Cost           *float64     `json:"cost,omitempty"`
-	LabourCost     *float64     `json:"labour_cost,omitempty"`
-	PartsCost      *float64     `json:"parts_cost,omitempty"`
-	Note           *string      `json:"note,omitempty"`
-	Advice         *string      `json:"advice,omitempty"`
-	AdviceDone     *bool        `json:"advice_done,omitempty" jsonschema:"true once the advice was followed or no longer matters"`
-	Clear          []string     `json:"clear,omitempty" jsonschema:"fields to empty: odometer_km, cost, labour_cost, parts_cost"`
+	ID             int64          `json:"id" jsonschema:"service id from get_history or log_service"`
+	Work           []workIn       `json:"work,omitempty" jsonschema:"replaces the whole list of work"`
+	Date           string         `json:"date,omitempty" jsonschema:"YYYY-MM-DD"`
+	OdometerKm     *float64       `json:"odometer_km,omitempty"`
+	OtherOdometers []odometerIn   `json:"other_odometers,omitempty" jsonschema:"with work, total km at that moment of the bikes that share the part"`
+	DoneBy         *string        `json:"done_by,omitempty"`
+	Cost           *float64       `json:"cost,omitempty"`
+	LabourCost     *float64       `json:"labour_cost,omitempty"`
+	PartsCost      *float64       `json:"parts_cost,omitempty"`
+	Note           *string        `json:"note,omitempty"`
+	Advice         *string        `json:"advice,omitempty"`
+	AdviceDone     *bool          `json:"advice_done,omitempty" jsonschema:"true once the advice was followed or no longer matters"`
+	Clear          []clearService `json:"clear,omitempty" jsonschema:"fields to empty"`
 }
 
 func (t *tools) updateService(ctx context.Context, _ *mcp.CallToolRequest, in updateServiceIn) (*mcp.CallToolResult, serviceOut, error) {
@@ -173,35 +189,12 @@ func (t *tools) updateService(ctx context.Context, _ *mcp.CallToolRequest, in up
 	}
 	v, err := t.store.UpdateVisit(ctx, in.ID, store.VisitChange{
 		DoneOn: doneOn, OdometerKm: in.OdometerKm, Cost: in.Cost, LabourCost: in.LabourCost, PartsCost: in.PartsCost,
-		DoneBy: in.DoneBy, Note: in.Note, Advice: in.Advice, AdviceDone: in.AdviceDone, Work: toWork(in.Work), Others: others, Clear: in.Clear,
+		DoneBy: in.DoneBy, Note: in.Note, Advice: in.Advice, AdviceDone: in.AdviceDone, Work: toWork(in.Work), Others: others, Clear: texts(in.Clear),
 	})
 	if err != nil {
 		return nil, serviceOut{}, err
 	}
 	return nil, toServiceOut(v), nil
-}
-
-type historyIn struct {
-	Bike   string `json:"bike,omitempty" jsonschema:"only this bike"`
-	Job    string `json:"job,omitempty" jsonschema:"only this job"`
-	PartID int64  `json:"part_id,omitempty" jsonschema:"only this part"`
-	Limit  int    `json:"limit,omitempty" jsonschema:"how many to return, newest first; 50 if omitted, 500 at most"`
-}
-
-type historyOut struct {
-	Services []serviceOut `json:"services"`
-}
-
-func (t *tools) history(ctx context.Context, _ *mcp.CallToolRequest, in historyIn) (*mcp.CallToolResult, historyOut, error) {
-	out := historyOut{Services: []serviceOut{}}
-	if in.Limit <= 0 {
-		in.Limit = 50
-	}
-	list, err := t.store.History(ctx, store.VisitFilter{Bike: in.Bike, Job: in.Job, PartID: in.PartID, Limit: min(in.Limit, 500)})
-	for _, v := range list {
-		out.Services = append(out.Services, toServiceOut(v))
-	}
-	return nil, out, err
 }
 
 type deleteServiceIn struct {

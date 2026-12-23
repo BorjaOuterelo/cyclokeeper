@@ -85,6 +85,12 @@ If you entered a "new" chain there at every waxing, say so. The entries become o
 
 Lists like that often have two chains on the bike in the same week, which counts those km twice. Cyclokeeper points it out.
 
+Ask for one type to see how long they last:
+
+> How many km do I get out of a rear tyre? When did I last change the cassette?
+
+The answer has the average, the shortest and the longest, in km and days. Only parts that came off worn or damaged count.
+
 Every part gets a permanent number, such as #12, so two chains of the same model never get mixed up. Note the price and the seller to remember what you paid and where to order it again. Say why a part came off, and later you can ask how long your tyres last.
 
 ### Quick top-ups and spares
@@ -94,6 +100,12 @@ Wax from a bottle in the middle of a trip helps, but it isn't a full waxing. Say
 > A quick wax on the go is good for 100 km.
 
 A top-up then postpones the job by that much, never by more than one extra interval, and doesn't restart it. And when a chain is due, Cyclokeeper says whether the one on the shelf is waxed and ready.
+
+### Before a trip
+
+> I'm going to ride 800 km in the Alps with the road bike, back on 20 July. What will be due?
+
+Each job says how it stands today and how it will stand then. For the bikes you say nothing about, Cyclokeeper goes on at their pace of the last weeks, and says so.
 
 ### Rain and mud
 
@@ -115,7 +127,7 @@ An additive can make each waxing last longer:
 
 Chains waxed in that pot are then due later, and the interval goes back by itself when you wax with plain wax again.
 
-Each waxing notes which wax it used. "What's due" says when the pot needs fresh wax, and you can ask how far a waxing lasts with one wax or another. An additive can have a limit of its own, such as at most six stripping chips in one pot. Any brand works.
+Each waxing notes which wax it used. With one pot in use, that one is assumed and named in the answer. With two, say which. "What's due" says when the pot needs fresh wax, and you can ask how far a waxing lasts with one wax or another. An additive can have a limit of its own, such as at most six stripping chips in one pot. Any brand works.
 
 The km are what the chains had ridden before each waxing in that pot, since that riding is what brings the dirt.
 
@@ -123,7 +135,9 @@ The km are what the chains had ridden before each waxing in that pot, since that
 
 Give the parts you swap together a set name, and swap them in one sentence:
 
-> The spare wheels with their tyres and cassette are "Winter". Put the winter wheels on the road bike.
+> The spare wheels with their tyres and cassette are "Winter". Put them on the road bike.
+
+What they replace goes to the shelf, together with everything else of the set that was on.
 
 ### Shared parts and indoor trainers
 
@@ -162,26 +176,26 @@ A ride is kept once, however often you add it.
 
 In an assistant that can run scheduled tasks with your connectors, schedule this once a day:
 
-> Get the current total km of each bike from my ride source, save them with Cyclokeeper's save_odometers and call list_due. If a job needs riding hours, add up the moving time of rides on that bike since the date it gives. If anything is due, email me a short list, due first, then soon. If nothing is due, do nothing.
+> Get the current total km of each bike from my ride source and save them with Cyclokeeper's save_odometers, which answers with what is due. If a job needs riding hours, add up the moving time of rides on that bike since the date it gives and call list_due with them. If anything is due, email me a short list, due first, then soon. If nothing is due, do nothing.
 
 ## Tools
 
 | Tool | What it does |
 |---|---|
-| `list_due` | Works out what is due from the latest odometers |
+| `list_due` | Works out what is due from the latest odometers, today or on a later day |
 | `get_guide` | Gives the assistant the details on one topic: services, parts, wet rides or wax |
 | `list_jobs` | Lists bikes, jobs and intervals |
-| `log_service` | Records work done, from a quick top-up to a workshop visit |
-| `get_history` | Lists past services with work, measurements and costs |
+| `log_service` | Records work done, from a quick top-up to a workshop visit, and says when it is next |
+| `get_history` | Finds past services, one-off work and part changes: when it was last done, and how long it usually lasts |
 | `update_service` | Corrects a service, or marks its advice as done |
 | `save_job` | Creates, changes, renames or pauses a job, or removes one made by mistake |
 | `delete_service` | Removes a service logged by mistake |
 | `add_bike` | Adds a bike |
 | `show_bike` | Shows one bike: what it is like, its parts, what is due, km and costs per year, and its diary |
 | `update_bike` | Saves a bike's details, renames it or retires it |
-| `list_parts` | Lists parts with their km, the services done on them and how long each lasted. Without an odometer of today, it gives the km by the last one known |
+| `list_parts` | Lists parts with their km and days, the services done on them and how long each lasted, all of them or one type. Without an odometer of today, it gives the km by the last one known |
 | `fit_part` | Puts a part on, taking off the one it replaces |
-| `fit_set` | Swaps a whole set, such as winter wheels |
+| `fit_set` | Swaps a whole set, such as winter wheels, or puts one together |
 | `remove_part` | Takes a part off |
 | `import_parts` | Brings in a whole parts list |
 | `add_past_part` | Records a part's earlier use |
@@ -190,8 +204,8 @@ In an assistant that can run scheduled tasks with your connectors, schedule this
 | `merge_parts` | Joins entries that are really one part |
 | `delete_part` | Removes a part entered by mistake |
 | `share_parts` | Shares parts between two bikes, or a bike and a trainer |
-| `save_odometers` | Saves the total km of your bikes, today or on past days |
-| `list_odometers` | Lists those readings |
+| `save_odometers` | Saves the total km of your bikes, today or on past days, and says what is due |
+| `list_odometers` | Lists those readings and the km of each month |
 | `import_rides` | Adds rides from any ride log |
 | `log_ride` | Saves whether a ride was wet or muddy, with its weather and your note |
 | `list_rides` | Lists the logged rides |

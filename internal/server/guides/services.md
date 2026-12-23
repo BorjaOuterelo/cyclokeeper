@@ -1,8 +1,10 @@
 # Services and jobs
 
-- To log work, get the bike's odometer first, then call log_service once per occasion. One job goes in job. A workshop visit with several things done goes in work, where one-off work has a title instead of a job. For a past date, use the odometer as it was that day.
+- To log work, get the bike's odometer first, then call log_service once per occasion. In its answer, due says when each job is next and whether a spare is ready. One job goes in job. A workshop visit with several things done goes in work, where one-off work has a title instead of a job. For a past date, use the odometer as it was that day.
 - Record what the user tells you: who did it, costs, where a part was bought, products, measurements and advice for later. Do not ask for all of it. Always name a measurement the same way, such as "chain wear" in %.
 - A quick top-up, such as wax from a bottle on the go, is not the full job: set top_up. It buys the km in the job's top_up_km and does not restart the interval.
+- "When did I last…" is get_history with job. It takes a job, one-off work or a type of part, and summary says how long it usually lasts.
+- Before a trip, call list_due with planned, and until if the user gives a day. Report then as an estimate, with what assumed says.
 - If log_service warns that the same work was already logged that day, ask the user, and delete the new one if it is the same.
 - An odometer that contradicts the log is refused, with the record it contradicts. Ask the user which one is right. If it is the new one, correct the other first, with update_service, save_odometers or correct_use.
 - To empty a cost, a date or an odometer saved by mistake, name it in clear. Do not save 0.

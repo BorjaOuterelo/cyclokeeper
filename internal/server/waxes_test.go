@@ -37,9 +37,6 @@ func TestWaxInThePot(t *testing.T) {
 		t.Errorf("with past waxings: %+v", pot)
 	}
 
-	if wax("2026-03-01", 1650, nil) {
-		t.Error("waxing accepted without saying which wax")
-	}
 	if wax("2026-01-10", 1100, obj{"wax_id": 1, "part_km": 100}) {
 		t.Error("waxing accepted before the pot was filled")
 	}
