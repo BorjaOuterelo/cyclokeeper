@@ -193,6 +193,12 @@ Cyclokeeper also serves its guides as a skill, `bike-maintenance`, through MCP's
 
 All data is in that one database file. Cyclokeeper copies it once a day and before each upgrade, and keeps two weeks of daily copies. They are on the same disk, so include the folder in your own backups. To restore one, stop the container, put the copy in place of the database file and start it again.
 
+## Updates
+
+Change the version in `compose.yaml`, then run `docker compose pull && docker compose up -d`.
+
+Or let [`scripts/update.sh`](scripts/update.sh) do it from a daily scheduled task, such as `/path/to/update.sh /path/to/cyclokeeper`. It needs the database in a `data` folder beside `compose.yaml`. It copies the data first, and goes back to the old version if the new one doesn't start. Tools can change between versions, so reconnect the connector if your assistant doesn't see the new ones.
+
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md). Released under the [MIT licence](LICENSE). Not affiliated with Strava.
