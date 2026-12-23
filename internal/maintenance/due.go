@@ -32,6 +32,12 @@ type Job struct {
 	// PartType makes the job follow the part of this type fitted to the bike:
 	// it counts that part's km, and each part keeps its own service record.
 	PartType string
+	// TopUpKm is how far a quick top-up, such as wax from a bottle, carries the
+	// job. 0 means the job has no top-ups.
+	TopUpKm float64
+	// StartOn and StartKm say where to count from while the job was never logged.
+	StartOn *time.Time
+	StartKm *float64
 }
 
 // Validate reports whether the job can be scheduled.
@@ -39,7 +45,7 @@ func (j Job) Validate() error {
 	if strings.TrimSpace(j.Name) == "" {
 		return errors.New("job name is required")
 	}
-	for _, v := range []float64{j.EveryKm, j.EveryHours, float64(j.EveryDays)} {
+	for _, v := range []float64{j.EveryKm, j.EveryHours, float64(j.EveryDays), j.TopUpKm} {
 		if v < 0 || math.IsNaN(v) || math.IsInf(v, 0) {
 			return errors.New("intervals must be positive numbers")
 		}
@@ -50,28 +56,34 @@ func (j Job) Validate() error {
 	if j.PartType != "" && j.EveryHours > 0 {
 		return errors.New("a job that follows a part can count km and days, not hours")
 	}
+	if j.TopUpKm > j.EveryKm {
+		return errors.New("top_up_km needs every_km, and cannot be longer than it")
+	}
+	if j.StartKm != nil && !(*j.StartKm >= 0) {
+		return errors.New("the starting km cannot be negative")
+	}
+	switch started := j.StartOn != nil || j.StartKm != nil; {
+	case started && j.PartType != "":
+		return errors.New("a job that follows a part already counts from when the part was new, so it needs no starting point")
+	case started && j.StartOn == nil:
+		return errors.New("a starting km needs a starting date")
+	case started && j.EveryKm > 0 && j.StartKm == nil:
+		return errors.New("this job counts km, so its starting point needs the odometer too")
+	}
 	return nil
 }
 
-// Service is one time a job was done.
+// Service is the last time a job was done, as far as the next one depends on it.
 type Service struct {
-	ID         int64
-	Bike       string
-	Job        string
 	DoneOn     time.Time
 	OdometerKm *float64
-	Cost       *float64
-	Note       string
-	PartID     *int64   // set when the job follows a part
-	PartKm     *float64 // the part's total km when it was done
-	Part       string   // the part's label, filled in when reading
-	TrainerKm  *float64 // the trainer's odometer, only used to work out PartKm and not kept
 }
 
 // Reading is the usage known right now. Nil means unknown.
 type Reading struct {
 	OdometerKm *float64 // total km on the bike
 	Hours      *float64 // riding hours since the job was last done
+	TopUpKm    *float64 // odometer at the latest top-up
 }
 
 // Status says how urgent a job is.
@@ -105,6 +117,9 @@ type Result struct {
 
 // Evaluate works out the state of a job. last is nil if it was never done.
 func Evaluate(j Job, last *Service, r Reading, today time.Time) Result {
+	if last == nil && j.StartOn != nil {
+		last = &Service{DoneOn: *j.StartOn, OdometerKm: j.StartKm}
+	}
 	if last == nil {
 		return Result{Status: NeverLogged, Missing: []string{"log when this job was last done"}}
 	}
@@ -137,7 +152,15 @@ func Evaluate(j Job, last *Service, r Reading, today time.Time) Result {
 		case *r.OdometerKm < *last.OdometerKm:
 			need("odometer reading %.0f km is below the %.0f km logged at the last service; check it", *r.OdometerKm, *last.OdometerKm)
 		default:
-			measure(*r.OdometerKm-*last.OdometerKm, j.EveryKm, "km")
+			limit, unit := j.EveryKm, "km"
+			if r.TopUpKm != nil && j.TopUpKm > 0 {
+				// Top-ups buy time, but never more than one extra interval.
+				limit = min(max(limit, *r.TopUpKm-*last.OdometerKm+j.TopUpKm), 2*limit)
+			}
+			if limit > j.EveryKm {
+				unit = "km, stretched by a top-up"
+			}
+			measure(*r.OdometerKm-*last.OdometerKm, limit, unit)
 		}
 	}
 	if j.EveryHours > 0 {

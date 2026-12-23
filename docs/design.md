@@ -11,6 +11,7 @@ Strava does have a parts list, but its connector doesn't expose it, so an assist
 - Log a job in one sentence, from any device.
 - Say what is due, by km, riding hours or calendar days.
 - Know which parts are on each bike and how far each has gone, including parts that come off and go back on.
+- Record what was done, by whom, at what cost and with what readings.
 - Make a daily reminder possible that stays silent when nothing is due.
 
 ## Not goals
@@ -33,7 +34,12 @@ Strava does have a parts list, but its connector doesn't expose it, so an assist
 - **A part is a list of uses.** Each use is a stretch on one bike, closed with its distance. Total km is the sum, so rotation and moving between bikes need no special cases, and history can be imported with distances alone.
 - **One part of each type per bike**, with Strava's type names. Fitting one takes off the other, so there is no separate step to forget.
 - **A job can follow a part type.** It then counts the km of the part now fitted, against that part's own last service.
-- **A trainer borrows parts.** It is a bike of its own, as in Strava, linked to the bike used on it. Parts that work indoors get a second open use on the trainer, so both distances add up without copying rides or moving parts back and forth. Which types wear indoors is a fixed list for direct-drive trainers.
+- **Parts are shared by type.** A share says that one bike's chain, pedals or other types are also used on another bike. The part gets a second open use there, so both distances add up without recording each swap, and a new part of that type is shared without asking. An indoor trainer is just a bike that borrows a drivetrain. A real swap, such as wheels, is a set instead: its parts come off and go on together.
+- **A part's number identifies it**, not its name, brand or model, which repeat.
+- **A service is a visit with one or more pieces of work.** Each is a recurring job or one-off work with a title. Costs, who did it and advice belong to the visit; products and measurements to the work.
+- **A top-up postpones a job and never restarts it.** The limit is twice the interval, so quick fixes can't replace the real job for ever.
+- **Everything can be undone.** Database triggers note how to put back each row a change touches, so a new feature is covered without code of its own, provided its table is listed in `undoable`.
+- **Answers may gain fields, questions may not.** Clients cache output schemas, so those allow unknown fields. Input stays strict, because an ignored misspelt field would hide a mistake.
 - **MCP is a thin layer** (`internal/server`) over the rules and storage, so another interface can replace or join it.
 - **Names must match.** A misspelt bike is an error, never a silent skip that hides a due job.
 - **SQLite in one file**, with a pure Go driver, so the image is a single static binary with no shell.

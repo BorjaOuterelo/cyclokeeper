@@ -25,6 +25,8 @@ CYCLOKEEPER_KEY=$(openssl rand -hex 32) go run ./cmd/cyclokeeper
 - **The code decides what is due**, not the model. Return a status, not raw numbers to interpret.
 - **Fail loudly on unknown names.** A silent skip hides a due job.
 - **Never edit a released migration.** Append one to `migrations` in `internal/store/store.go`, with an upgrade test.
+- **A new table with the rider's data goes in `undoable`** in `internal/store/undo.go`, and needs an integer `id`.
+- **Register tools with `addTool`**, not `mcp.AddTool`, so that answers can gain fields later.
 - **Never log the access key** or accept it in a URL.
 - No cgo: the image is a static binary with no shell.
 - Tests, docs and examples use made-up bikes, distances and hosts.

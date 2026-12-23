@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 	_ "time/tzdata" // the container image has no time zone files
@@ -52,11 +53,23 @@ func serve(ctx context.Context, log *slog.Logger) (err error) {
 	if len(key) < server.MinKeyLength {
 		return fmt.Errorf("CYCLOKEEPER_KEY must be at least %d characters; create one with: openssl rand -hex 32", server.MinKeyLength)
 	}
-	db, err := store.Open(ctx, cmp.Or(os.Getenv("CYCLOKEEPER_DB"), "cyclokeeper.db"))
+	path := cmp.Or(os.Getenv("CYCLOKEEPER_DB"), "cyclokeeper.db")
+	backups := cmp.Or(os.Getenv("CYCLOKEEPER_BACKUPS"), filepath.Join(filepath.Dir(path), "backups"))
+	if backups == "off" {
+		backups = ""
+	}
+	db, err := store.Open(ctx, path, backups)
 	if err != nil {
 		return err
 	}
 	defer func() { err = errors.Join(err, db.Close()) }()
+	if backups != "" {
+		// Stop it before the database closes.
+		backupCtx, cancel := context.WithCancel(ctx)
+		done := make(chan struct{})
+		go func() { defer close(done); backUpDaily(backupCtx, db, backups, log) }()
+		defer func() { cancel(); <-done }()
+	}
 
 	srv := &http.Server{
 		Addr:              addr(),
@@ -79,6 +92,25 @@ func serve(ctx context.Context, log *slog.Logger) (err error) {
 	timeout, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	return srv.Shutdown(timeout)
+}
+
+// backUpDaily makes one copy a day. It looks every hour, so a restart or a day
+// asleep doesn't skip one, and a failure is tried again.
+func backUpDaily(ctx context.Context, db *store.Store, dir string, log *slog.Logger) {
+	tick := time.NewTicker(time.Hour)
+	defer tick.Stop()
+	for {
+		if made, err := db.Backup(ctx, dir, time.Now()); err != nil && ctx.Err() == nil {
+			log.Error("backup failed", "dir", dir, "err", err)
+		} else if made {
+			log.Info("backed up", "dir", dir)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+	}
 }
 
 // healthcheck lets the container check itself without a shell or curl.

@@ -71,15 +71,44 @@ A job can follow a part instead of the bike. Set waxing up that way and each cha
 
 To bring in a parts list from Strava, open the bike's page there, copy the table and paste it into the chat with "add these parts to Cyclokeeper".
 
-### Indoor trainers
+Every part gets a permanent number, such as #12, so two chains of the same model never get mixed up. Say why a part came off and what it cost, and later you can ask how long your tyres last.
 
-Add the trainer as a bike, with the same name as in Strava, and say which bike you use on it:
+### Quick top-ups and spares
 
-> The road bike goes on the Turbo.
+Wax from a bottle in the middle of a trip helps, but it isn't a full waxing. Say how far it carries you:
 
-The chain, chainrings, derailleurs, pedals and other parts that work indoors then count the km of both. Tyres, brakes and the bike's own cassette count only the road, because the rear wheel is off. The trainer can have its own cassette. This suits direct-drive trainers, where the bike replaces its rear wheel with the trainer.
+> A quick wax on the go is good for 100 km.
 
-Distances in virtual rides are an estimate of the wear, not a measurement.
+A top-up then postpones the job by that much, never by more than one extra interval, and doesn't restart it. And when a chain is due, Cyclokeeper says whether the one on the shelf is waxed and ready.
+
+### Wheels and other sets
+
+Give the parts you swap together a set name, and swap them in one sentence:
+
+> The spare wheels with their tyres and cassette are "Winter". Put the winter wheels on the road bike.
+
+### Shared parts and indoor trainers
+
+Some parts serve two bikes: one pair of pedals moved for every ride, or a whole drivetrain when the bike sits on a trainer. Share them instead of recording each swap, and they count the km of both bikes:
+
+> I use the same pedals on the road bike and the gravel bike.
+> The road bike goes on the Turbo, without its rear wheel.
+
+Add a trainer as a bike, with the same name as in Strava. Tyres, brakes and the bike's own cassette then count only the road, and the trainer can have its own cassette. Distances in virtual rides are an estimate of the wear, not a measurement.
+
+### Services and workshop visits
+
+A service can hold several things, recurring or not, with costs, products, measurements and advice:
+
+> The shop serviced the MTB fork and bled the rear brake: 60 labour, 25 parts. They said the bushings need replacing next time.
+
+Open advice comes back with every "what's due" until you say it's done.
+
+### Mistakes
+
+> Undo that.
+
+This takes back the latest change, whatever it was, and can be repeated.
 
 ### Daily reminder
 
@@ -93,18 +122,24 @@ In an assistant that can run scheduled tasks with your connectors, schedule this
 |---|---|
 | `list_due` | Works out what is due from current readings |
 | `list_jobs` | Lists bikes, jobs and intervals |
-| `log_service` | Records that a job was done |
-| `get_history` | Lists past services with km, cost and notes |
-| `add_bike` | Adds a bike |
+| `log_service` | Records work done, from a quick top-up to a workshop visit |
+| `get_history` | Lists past services with work, measurements and costs |
+| `update_service` | Corrects a service, or marks its advice as done |
 | `save_job` | Creates, changes or pauses a job |
-| `delete_service` | Removes an entry logged by mistake |
+| `delete_service` | Removes a service logged by mistake |
+| `add_bike` | Adds a bike |
+| `update_bike` | Renames or retires a bike |
 | `list_parts` | Lists parts with their km and the services done on them |
 | `fit_part` | Puts a part on, taking off the one it replaces |
+| `fit_set` | Swaps a whole set, such as winter wheels |
 | `remove_part` | Takes a part off |
+| `import_parts` | Brings in a whole parts list |
 | `add_past_part` | Records a part's earlier use |
-| `update_part` | Changes a part's details or replacement reminder |
-| `set_trainer` | Says which bike is used on an indoor trainer |
+| `update_part` | Changes a part's details, set or replacement reminder |
+| `correct_use` | Corrects the dates or km of a part on a bike |
 | `delete_part` | Removes a part entered by mistake |
+| `share_parts` | Shares parts between two bikes, or a bike and a trainer |
+| `undo_last` | Takes back the latest change |
 
 ## Settings
 
@@ -112,10 +147,11 @@ In an assistant that can run scheduled tasks with your connectors, schedule this
 |---|---|---|
 | `CYCLOKEEPER_KEY` | required | Access key, at least 32 characters |
 | `CYCLOKEEPER_DB` | `cyclokeeper.db`, or `/data/cyclokeeper.db` in the container | Database file |
+| `CYCLOKEEPER_BACKUPS` | `backups`, beside the database | Folder for backups, or `off` |
 | `CYCLOKEEPER_ADDR` | `:8080` | Address to listen on |
 | `TZ` | UTC | Time zone that decides what "today" is |
 
-All data is in that one database file. To back it up, copy it while the container is stopped.
+All data is in that one database file. Cyclokeeper copies it once a day and before each upgrade, and keeps two weeks of daily copies. They are on the same disk, so include the folder in your own backups. To restore one, stop the container, put the copy in place of the database file and start it again.
 
 ## Contributing
 

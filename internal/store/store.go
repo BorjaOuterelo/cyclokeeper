@@ -76,13 +76,91 @@ CREATE UNIQUE INDEX one_trainer_per_bike ON bikes (trainer_for) WHERE trainer_fo
 ALTER TABLE part_uses ADD COLUMN borrowed INTEGER NOT NULL DEFAULT 0;
 DROP INDEX one_open_use_per_part;
 CREATE UNIQUE INDEX one_open_use_per_part ON part_uses (part_id, borrowed) WHERE distance_km IS NULL;
+`, `
+-- Sharing by part type replaces the trainer link, whose types were fixed.
+CREATE TABLE shares (
+	id        INTEGER PRIMARY KEY,
+	part_type TEXT NOT NULL,
+	bike_id   INTEGER NOT NULL REFERENCES bikes(id),
+	with_id   INTEGER NOT NULL REFERENCES bikes(id),
+	UNIQUE (part_type, with_id),
+	CHECK (bike_id <> with_id)
+);
+INSERT INTO shares (part_type, bike_id, with_id)
+	SELECT t.column1, b.trainer_for, b.id FROM bikes b, (VALUES
+		('Bottom Bracket'), ('Chain'), ('Chainrings'), ('Crankset'), ('Front Derailleur'), ('Front Shifter Cable'),
+		('Pedals'), ('Rear Derailleur'), ('Rear Shifter Cable'), ('Saddle'), ('Shift Levers')) t
+	WHERE b.trainer_for IS NOT NULL;
+DROP INDEX one_trainer_per_bike;
+ALTER TABLE bikes DROP COLUMN trainer_for;
+ALTER TABLE bikes ADD COLUMN retired INTEGER NOT NULL DEFAULT 0;
+
+DROP INDEX one_open_use_per_part;
+CREATE UNIQUE INDEX one_own_use_per_part ON part_uses (part_id) WHERE distance_km IS NULL AND NOT borrowed;
+CREATE UNIQUE INDEX one_open_use_per_bike ON part_uses (part_id, bike_id) WHERE distance_km IS NULL;
+ALTER TABLE part_uses ADD COLUMN reason TEXT NOT NULL DEFAULT '';
+ALTER TABLE parts ADD COLUMN price REAL;
+ALTER TABLE parts ADD COLUMN set_name TEXT NOT NULL DEFAULT '' COLLATE NOCASE;
+
+ALTER TABLE jobs ADD COLUMN top_up_km REAL NOT NULL DEFAULT 0;
+ALTER TABLE jobs ADD COLUMN start_on TEXT;
+ALTER TABLE jobs ADD COLUMN start_km REAL;
+
+-- A visit holds one or more pieces of work. Each old service becomes a visit
+-- with one, and keeps its number.
+CREATE TABLE visits (
+	id          INTEGER PRIMARY KEY,
+	bike_id     INTEGER NOT NULL REFERENCES bikes(id),
+	done_on     TEXT NOT NULL,
+	odometer_km REAL,
+	done_by     TEXT NOT NULL DEFAULT '',
+	cost        REAL,
+	labour_cost REAL,
+	parts_cost  REAL,
+	note        TEXT NOT NULL DEFAULT '',
+	advice      TEXT NOT NULL DEFAULT '',
+	advice_done INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE work (
+	id           INTEGER PRIMARY KEY,
+	visit_id     INTEGER NOT NULL REFERENCES visits(id) ON DELETE CASCADE,
+	job_id       INTEGER REFERENCES jobs(id),
+	title        TEXT NOT NULL DEFAULT '',
+	top_up       INTEGER NOT NULL DEFAULT 0,
+	products     TEXT NOT NULL DEFAULT '',
+	note         TEXT NOT NULL DEFAULT '',
+	measurements TEXT NOT NULL DEFAULT '[]',
+	part_id      INTEGER REFERENCES parts(id) ON DELETE CASCADE,
+	part_km      REAL,
+	CHECK ((job_id IS NULL) = (title <> ''))
+);
+INSERT INTO visits (id, bike_id, done_on, odometer_km, cost, note)
+	SELECT s.id, j.bike_id, s.done_on, s.odometer_km, s.cost, s.note FROM services s JOIN jobs j ON j.id = s.job_id;
+INSERT INTO work (visit_id, job_id, part_id, part_km) SELECT id, job_id, part_id, part_km FROM services;
+DROP TABLE services;
+CREATE INDEX visits_by_date ON visits (done_on, id);
+CREATE INDEX work_by_visit ON work (visit_id);
+CREATE INDEX work_by_part ON work (part_id) WHERE part_id IS NOT NULL;
+
+CREATE TABLE changes (
+	id      INTEGER PRIMARY KEY AUTOINCREMENT,
+	made_at TEXT NOT NULL,
+	what    TEXT NOT NULL
+);
+CREATE TABLE undo_log (
+	id        INTEGER PRIMARY KEY,
+	change_id INTEGER NOT NULL REFERENCES changes(id) ON DELETE CASCADE,
+	statement TEXT NOT NULL
+);
+CREATE INDEX undo_by_change ON undo_log (change_id);
 `}
 
 // Store is safe for concurrent use.
 type Store struct{ db *sql.DB }
 
-// Open opens the database, creating or upgrading it as needed.
-func Open(ctx context.Context, path string) (*Store, error) {
+// Open opens the database, creating or upgrading it as needed. Before an upgrade
+// it leaves a copy in backupDir, unless that is empty.
+func Open(ctx context.Context, path, backupDir string) (*Store, error) {
 	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)")
 	if err != nil {
 		return nil, err
@@ -90,7 +168,7 @@ func Open(ctx context.Context, path string) (*Store, error) {
 	// One connection serialises writes, which is plenty for one person.
 	db.SetMaxOpenConns(1)
 	s := &Store{db: db}
-	if err := s.migrate(ctx); err != nil {
+	if err := s.migrate(ctx, backupDir); err != nil {
 		return nil, errors.Join(fmt.Errorf("open %s: %w", path, err), db.Close())
 	}
 	return s, nil
@@ -102,7 +180,7 @@ func (s *Store) Close() error { return s.db.Close() }
 // Ping checks that the database answers.
 func (s *Store) Ping(ctx context.Context) error { return s.db.PingContext(ctx) }
 
-func (s *Store) migrate(ctx context.Context) error {
+func (s *Store) migrate(ctx context.Context, backupDir string) error {
 	var version int
 	if err := s.db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
 		return err
@@ -110,8 +188,17 @@ func (s *Store) migrate(ctx context.Context) error {
 	if version > len(migrations) {
 		return fmt.Errorf("database version %d is newer than this program supports (%d)", version, len(migrations))
 	}
+	if version > 0 && version < len(migrations) && backupDir != "" {
+		if err := s.copyTo(ctx, backupDir, fmt.Sprintf("before-upgrade-from-%d.db", version)); err != nil {
+			return fmt.Errorf("back up before upgrading: %w", err)
+		}
+	}
+	// The triggers name every column, so they are rebuilt around migrations.
+	if err := s.dropUndoTriggers(ctx); err != nil {
+		return err
+	}
 	for i := version; i < len(migrations); i++ {
-		err := s.inTx(ctx, func(tx *sql.Tx) error {
+		err := s.inPlainTx(ctx, func(tx *sql.Tx) error {
 			if _, err := tx.ExecContext(ctx, migrations[i]); err != nil {
 				return err
 			}
@@ -122,10 +209,10 @@ func (s *Store) migrate(ctx context.Context) error {
 			return fmt.Errorf("migration %d: %w", i+1, err)
 		}
 	}
-	return nil
+	return s.createUndoTriggers(ctx)
 }
 
-func (s *Store) inTx(ctx context.Context, fn func(*sql.Tx) error) error {
+func (s *Store) inPlainTx(ctx context.Context, fn func(*sql.Tx) error) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -136,22 +223,72 @@ func (s *Store) inTx(ctx context.Context, fn func(*sql.Tx) error) error {
 	return tx.Commit()
 }
 
+// Bike is a bike, or something listed as one, such as an indoor trainer.
+type Bike struct {
+	Name    string
+	Retired bool
+}
+
 // AddBike adds a bike. Adding one that exists does nothing.
 func (s *Store) AddBike(ctx context.Context, name string) error {
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return errors.New("bike name is required")
 	}
-	_, err := s.db.ExecContext(ctx, "INSERT INTO bikes (name) VALUES (?) ON CONFLICT DO NOTHING", name)
-	return err
+	return s.inTx(ctx, "add bike "+name, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, "INSERT INTO bikes (name) VALUES (?) ON CONFLICT DO NOTHING", name)
+		return err
+	})
 }
 
-// Bikes lists bike names.
-func (s *Store) Bikes(ctx context.Context) ([]string, error) {
-	return collect(ctx, s.db, func(r *sql.Rows) (n string, err error) {
-		err = r.Scan(&n)
+// Bikes lists every bike, retired ones included.
+func (s *Store) Bikes(ctx context.Context) ([]Bike, error) {
+	return collect(ctx, s.db, func(r *sql.Rows) (b Bike, err error) {
+		err = r.Scan(&b.Name, &b.Retired)
 		return
-	}, "SELECT name FROM bikes ORDER BY name")
+	}, "SELECT name, retired FROM bikes ORDER BY name")
+}
+
+// UpdateBike renames a bike, or retires it and brings it back. Nil fields keep
+// their value. A retired bike keeps its history and gets no reminders.
+func (s *Store) UpdateBike(ctx context.Context, name string, newName *string, retired *bool) error {
+	return s.inTx(ctx, "update bike "+name, func(tx *sql.Tx) error {
+		id, name, err := findBike(ctx, tx, name)
+		if err != nil {
+			return err
+		}
+		if newName != nil {
+			want := strings.TrimSpace(*newName)
+			if want == "" {
+				return errors.New("bike name is required")
+			}
+			if other, _, err := findBike(ctx, tx, want); err == nil && other != id {
+				return fmt.Errorf("there is already a bike called %s", want)
+			} else if err != nil && !errors.Is(err, ErrNotFound) {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, "UPDATE bikes SET name = ? WHERE id = ?", want, id); err != nil {
+				return err
+			}
+			name = want
+		}
+		if retired == nil {
+			return nil
+		}
+		if *retired {
+			shares, err := listShares(ctx, tx)
+			if err != nil {
+				return err
+			}
+			for _, sh := range shares {
+				if sh.Bike == name || sh.With == name {
+					return fmt.Errorf("%s shares parts with %s; stop that first", sh.Bike, sh.With)
+				}
+			}
+		}
+		_, err = tx.ExecContext(ctx, "UPDATE bikes SET retired = ? WHERE id = ?", *retired, id)
+		return err
+	})
 }
 
 // JobChange describes a new job or an edit. Nil fields keep their value.
@@ -163,13 +300,17 @@ type JobChange struct {
 	Notes      *string
 	Paused     *bool
 	PartType   *string // "" stops following a part
+	TopUpKm    *float64
+	StartOn    *time.Time
+	StartKm    *float64
+	NewName    *string
 }
 
 // SaveJob creates the job, or changes it if the bike already has one by that name.
 func (s *Store) SaveJob(ctx context.Context, c JobChange) (maintenance.Job, error) {
 	c.Name = strings.TrimSpace(c.Name)
 	var saved maintenance.Job
-	err := s.inTx(ctx, func(tx *sql.Tx) error {
+	err := s.inTx(ctx, fmt.Sprintf("save job %q on %s", c.Name, c.Bike), func(tx *sql.Tx) error {
 		bikeID, bike, err := findBike(ctx, tx, c.Bike)
 		if err != nil {
 			return err
@@ -186,11 +327,24 @@ func (s *Store) SaveJob(ctx context.Context, c JobChange) (maintenance.Job, erro
 		set(&j.Notes, c.Notes)
 		set(&j.Paused, c.Paused)
 		set(&j.PartType, c.PartType)
+		set(&j.TopUpKm, c.TopUpKm)
+		if c.StartOn != nil {
+			j.StartOn = c.StartOn
+		}
+		if c.StartKm != nil {
+			j.StartKm = c.StartKm
+		}
+		if c.NewName != nil {
+			j.Name = strings.TrimSpace(*c.NewName)
+			if other, err := findJob(ctx, tx, bike, j.Name); err == nil && other.ID != j.ID {
+				return fmt.Errorf("%s already has a job called %q", bike, other.Name)
+			}
+		}
 		if j.PartType != "" {
 			if j.PartType, err = maintenance.ParsePartType(j.PartType); err != nil {
 				return err
 			}
-			if err := refuseOnTrainer(ctx, tx, bike, j.PartType); err != nil {
+			if err := refuseBorrowed(ctx, tx, bike, j.PartType); err != nil {
 				return err
 			}
 		}
@@ -198,15 +352,21 @@ func (s *Store) SaveJob(ctx context.Context, c JobChange) (maintenance.Job, erro
 			return err
 		}
 		saved = j
+		var id any
+		if j.ID != 0 {
+			id = j.ID
+		}
 		return tx.QueryRowContext(ctx, `
-			INSERT INTO jobs (bike_id, name, every_km, every_hours, every_days, notes, paused, part_type)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-			ON CONFLICT (bike_id, name) DO UPDATE SET
+			INSERT INTO jobs (id, bike_id, name, every_km, every_hours, every_days, notes, paused, part_type, top_up_km, start_on, start_km)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			ON CONFLICT (id) DO UPDATE SET name = excluded.name,
 				every_km = excluded.every_km, every_hours = excluded.every_hours,
 				every_days = excluded.every_days, notes = excluded.notes, paused = excluded.paused,
-				part_type = excluded.part_type
+				part_type = excluded.part_type, top_up_km = excluded.top_up_km,
+				start_on = excluded.start_on, start_km = excluded.start_km
 			RETURNING id`,
-			bikeID, j.Name, j.EveryKm, j.EveryHours, j.EveryDays, j.Notes, j.Paused, j.PartType).Scan(&saved.ID)
+			id, bikeID, j.Name, j.EveryKm, j.EveryHours, j.EveryDays, j.Notes, j.Paused, j.PartType,
+			j.TopUpKm, dateOrNil(j.StartOn), j.StartKm).Scan(&saved.ID)
 	})
 	return saved, err
 }
@@ -225,11 +385,17 @@ func set[T any](dst *T, v *T) {
 	}
 }
 
-const selectJobs = `SELECT j.id, b.name, j.name, j.every_km, j.every_hours, j.every_days, j.notes, j.paused, j.part_type
+const selectJobs = `SELECT j.id, b.name, j.name, j.every_km, j.every_hours, j.every_days, j.notes, j.paused, j.part_type,
+		j.top_up_km, j.start_on, j.start_km
 	FROM jobs j JOIN bikes b ON b.id = j.bike_id `
 
 func scanJob(r *sql.Rows) (j maintenance.Job, err error) {
-	err = r.Scan(&j.ID, &j.Bike, &j.Name, &j.EveryKm, &j.EveryHours, &j.EveryDays, &j.Notes, &j.Paused, &j.PartType)
+	var start sql.NullString
+	if err = r.Scan(&j.ID, &j.Bike, &j.Name, &j.EveryKm, &j.EveryHours, &j.EveryDays, &j.Notes, &j.Paused, &j.PartType,
+		&j.TopUpKm, &start, &j.StartKm); err != nil {
+		return
+	}
+	j.StartOn, err = parseDate(start)
 	return
 }
 
@@ -247,103 +413,6 @@ func findJob(ctx context.Context, q querier, bike, name string) (maintenance.Job
 // Jobs lists every job, paused ones included.
 func (s *Store) Jobs(ctx context.Context) ([]maintenance.Job, error) {
 	return collect(ctx, s.db, scanJob, selectJobs+"ORDER BY b.name, j.name")
-}
-
-// LogService records that a job was done.
-func (s *Store) LogService(ctx context.Context, v maintenance.Service) (maintenance.Service, maintenance.Job, error) {
-	var job maintenance.Job
-	err := s.inTx(ctx, func(tx *sql.Tx) (err error) {
-		if job, err = findJob(ctx, tx, v.Bike, v.Job); err != nil {
-			return err
-		}
-		if job.PartType != "" {
-			if err := attachPart(ctx, tx, job, &v); err != nil {
-				return err
-			}
-		} else if v.PartID != nil || v.PartKm != nil {
-			return fmt.Errorf("%q does not follow a part; set its part_type first", job.Name)
-		} else if job.EveryKm > 0 && v.OdometerKm == nil {
-			return fmt.Errorf("%q counts km, so the odometer of %s when it was done is required", job.Name, job.Bike)
-		}
-		if v.OdometerKm != nil && *v.OdometerKm < 0 {
-			return errors.New("odometer cannot be negative")
-		}
-		v.Bike, v.Job = job.Bike, job.Name
-		return tx.QueryRowContext(ctx, `INSERT INTO services (job_id, done_on, odometer_km, cost, note, part_id, part_km)
-			VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id`,
-			job.ID, v.DoneOn.Format(maintenance.DateLayout), v.OdometerKm, v.Cost, v.Note, v.PartID, v.PartKm).Scan(&v.ID)
-	})
-	return v, job, err
-}
-
-const selectServices = `SELECT s.id, b.name, j.name, s.done_on, s.odometer_km, s.cost, s.note,
-		s.part_id, s.part_km, p.type, p.name, p.brand, p.model
-	FROM services s JOIN jobs j ON j.id = s.job_id JOIN bikes b ON b.id = j.bike_id
-	LEFT JOIN parts p ON p.id = s.part_id `
-
-func scanService(r *sql.Rows) (v maintenance.Service, err error) {
-	var doneOn string
-	var kind, name, brand, model sql.NullString
-	if err = r.Scan(&v.ID, &v.Bike, &v.Job, &doneOn, &v.OdometerKm, &v.Cost, &v.Note,
-		&v.PartID, &v.PartKm, &kind, &name, &brand, &model); err != nil {
-		return
-	}
-	if v.PartID != nil {
-		v.Part = maintenance.Part{Type: kind.String, Name: name.String, Brand: brand.String, Model: model.String}.Label()
-	}
-	v.DoneOn, err = time.Parse(maintenance.DateLayout, doneOn)
-	return
-}
-
-// LastServices returns the latest service of each job, by job ID.
-func (s *Store) LastServices(ctx context.Context) (map[int64]maintenance.Service, error) {
-	type row struct {
-		jobID int64
-		v     maintenance.Service
-	}
-	rows, err := collect(ctx, s.db, func(r *sql.Rows) (x row, err error) {
-		var doneOn string
-		if err = r.Scan(&x.jobID, &x.v.ID, &doneOn, &x.v.OdometerKm); err != nil {
-			return
-		}
-		x.v.DoneOn, err = time.Parse(maintenance.DateLayout, doneOn)
-		return
-	}, `SELECT job_id, id, done_on, odometer_km FROM services s
-		WHERE id = (SELECT id FROM services WHERE job_id = s.job_id ORDER BY done_on DESC, id DESC LIMIT 1)`)
-	if err != nil {
-		return nil, err
-	}
-	out := make(map[int64]maintenance.Service, len(rows))
-	for _, x := range rows {
-		out[x.jobID] = x.v
-	}
-	return out, nil
-}
-
-// History lists services, newest first. Empty bike or job matches all.
-func (s *Store) History(ctx context.Context, bike, job string, limit int) ([]maintenance.Service, error) {
-	bike, job = strings.TrimSpace(bike), strings.TrimSpace(job)
-	return collect(ctx, s.db, scanService, selectServices+`
-		WHERE (? = '' OR b.name = ?) AND (? = '' OR j.name = ?)
-		ORDER BY s.done_on DESC, s.id DESC LIMIT ?`, bike, bike, job, job, limit)
-}
-
-// DeleteService removes one logged service and returns what it was.
-func (s *Store) DeleteService(ctx context.Context, id int64) (maintenance.Service, error) {
-	var gone maintenance.Service
-	err := s.inTx(ctx, func(tx *sql.Tx) error {
-		found, err := collect(ctx, tx, scanService, selectServices+"WHERE s.id = ?", id)
-		if err != nil {
-			return err
-		}
-		if len(found) == 0 {
-			return fmt.Errorf("service %d: %w", id, ErrNotFound)
-		}
-		gone = found[0]
-		_, err = tx.ExecContext(ctx, "DELETE FROM services WHERE id = ?", id)
-		return err
-	})
-	return gone, err
 }
 
 type querier interface {
