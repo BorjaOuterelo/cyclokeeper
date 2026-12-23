@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.4.0](https://github.com/BorjaOuterelo/cyclokeeper/compare/v0.3.0...v0.4.0) (2026-12-23)
+
+
+### ⚠ BREAKING CHANGES
+
+* record services in detail, share, swap and merge parts, and undo mistakes ([#9](https://github.com/BorjaOuterelo/cyclokeeper/issues/9))
+
+### Features
+
+* record services in detail, share, swap and merge parts, and undo mistakes ([#9](https://github.com/BorjaOuterelo/cyclokeeper/issues/9)) ([44428e4](https://github.com/BorjaOuterelo/cyclokeeper/commit/44428e47bcbdc6408f2f211a3cf6b921550fa15d))
+
 ## [0.3.0](https://github.com/BorjaOuterelo/cyclokeeper/compare/v0.2.0...v0.3.0) (2026-12-23)
 
 
