@@ -5,7 +5,8 @@
 # Needs in updates.env: UPDATE_FEED, FOLDER (this folder's full path), and the numbers
 # RUN_AS (user:group that owns the folder) and DOCKER_GROUP (the group of
 # /var/run/docker.sock). Optional, for an email with each result: MAIL_TO,
-# MAIL_USER, MAIL_PASSWORD (for Gmail, an app password) and MAIL_SERVER. It controls Docker, which is as good as root on the
+# MAIL_USER, MAIL_PASSWORD (mail-password.sh sets it) and, if not Gmail,
+# MAIL_SERVER. It controls Docker, which is as good as root on the
 # machine, so it opens no port and runs only the scripts in this folder.
 name: cyclokeeper-updates
 services:
