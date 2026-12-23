@@ -49,7 +49,7 @@ Strava does have a parts list, but its connector doesn't expose it, so an assist
 - **Everything can be undone.** Database triggers note how to put back each row a change touches, so a new feature is covered without code of its own, provided its table is listed in `undoable`.
 - **Answers may gain fields, questions may not.** Clients cache output schemas, so those allow unknown fields. Input stays strict, because an ignored misspelt field would hide a mistake.
 - **MCP is a thin layer** (`internal/server`) over the rules and storage, so another interface can replace or join it.
-- **Guidance has three layers.** What must be right is in the code. What every conversation needs is in the server instructions, kept under 4,096 characters because some clients cut them there. The rest is in guides, read with a tool, because every client supports tools and few support prompts, resources or skills.
+- **Guidance has three layers.** What must be right is in the code. What every conversation needs is in the server instructions, kept under 4,096 characters because some clients cut them there. The rest is in guides, read with a tool, because every client supports tools. The same guides are served as an MCP skill, for the few assistants that load skills by themselves.
 - **Names must match.** A misspelt bike is an error, never a silent skip that hides a due job.
 - **SQLite in one file**, with a pure Go driver, so the image is a single static binary with no shell.
 - **One shared key.** It suits a single user, and Claude supports it for custom connectors. Assistants that require OAuth are not supported yet.

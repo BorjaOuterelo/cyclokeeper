@@ -177,6 +177,10 @@ In an assistant that can run scheduled tasks with your connectors, schedule this
 | `list_waxes` | Lists the wax in each pot, how used it is and how far its waxings lasted |
 | `undo_last` | Takes back the latest change |
 
+### Skill
+
+Cyclokeeper also serves its guides as a skill, `bike-maintenance`, through MCP's [Skills extension](https://modelcontextprotocol.io/extensions/skills/overview). Assistants that support it can load it by themselves, and may ask you first. The others get the same guides from `get_guide`.
+
 ## Settings
 
 | Variable | Default | |
