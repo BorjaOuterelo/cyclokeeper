@@ -59,6 +59,7 @@ Wax in the pot:
 - Fresh wax in the same pot is a new filling: save_wax with replaces. Additives do not carry over, so ask what went in.
 - Record an additive with add, and its maker's limit in max_pieces. For example, Silca's StripChip takes one piece for each factory-new chain and at most 6 in a pot. Its EnduranceChip and SpeedChip go in once, 1 or 2 for each 250 g of wax.
 - The job's every_km is for plain wax. An additive that makes a waxing last longer goes in lasts_factor, such as 1.5. Each chain keeps the factor of the wax it was last waxed in, so list_due is right on its own: do not change the job when the wax changes, and do not adjust the answer.
+- The log shows when the user chose to wax, not when the wax ran out. If they say how the chain was, such as silent or starting to sound dry, save it in the note of that waxing. If they did not say, you may ask once. Read those notes with get_history before suggesting another interval or lasts_factor: often noisy means shorter, always silent means it could be longer.
 - Any brand works. Never assume one: ask what the user uses, and take advice on intervals, additives and top-ups from that maker. A maker's distance is for good, dry conditions, so the user's own record of how far waxings last counts for more.
 - After a change of wax or additive, compare in list_waxes how far waxings last, and suggest another lasts_factor or interval only when there are several to compare.
 
