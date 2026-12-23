@@ -15,7 +15,7 @@ import (
 const keepChanges = 100
 
 // undoable are the tables that hold the rider's data. Each has an integer id.
-var undoable = []string{"bikes", "shares", "jobs", "parts", "part_uses", "visits", "work"}
+var undoable = []string{"bikes", "shares", "jobs", "parts", "part_uses", "visits", "work", "rides"}
 
 // Change is one past change to the log.
 type Change struct {

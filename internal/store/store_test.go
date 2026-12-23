@@ -99,8 +99,8 @@ func TestJobRecordIsLatestByDateNotByEntry(t *testing.T) {
 		t.Fatalf("records = %v, %v", records, err)
 	}
 	for _, r := range records {
-		if *r.Last.OdometerKm != 2000 || *r.TopUpKm != 2100 {
-			t.Errorf("last = %v, top-up = %v", *r.Last.OdometerKm, *r.TopUpKm)
+		if *r.Last.OdometerKm != 2000 || *r.TopUp.OdometerKm != 2100 {
+			t.Errorf("last = %v, top-up = %v", *r.Last.OdometerKm, *r.TopUp.OdometerKm)
 		}
 	}
 }

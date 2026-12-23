@@ -42,9 +42,13 @@ Parts:
 - To bring in a parts list from elsewhere, use import_parts once per bike.
 - In such a list, several entries may be one part with a service number in the name, such as "2-w1" and "2-w2" for two waxes of chain 2. Ask the user. If they are one part, import the list as it is, then call merge_parts for each real part, with the job.
 - If an answer has warnings about two parts on a bike at the same time, tell the user, ask which date is right and use correct_use.
-- Rain and mud strip wax and wear brake pads early. If the ride source marks a ride since the last waxing as rain, or its title or description mentions rain or mud, ask whether the bike got wet or muddy. The weather alone is not proof. If it did, suggest waxing the chain and checking the pads now, even if list_due says ok. Ask once per ride, and never change the km to make up for it.
 - list_parts gives the km each waxing lasted. If they are often well above or below the job's interval, say so and suggest another interval.
 - Translate part types and use the English names. Tyres are "Front Tire" and "Rear Tire".
+
+Wet and muddy rides:
+- They strip wax and wear brake pads sooner. Before reporting what is due, look at the rides since each chain was last waxed. If the ride source gives rain, or the title or description mentions rain or mud, and list_rides does not have that ride yet, ask the user once whether the bike got wet or muddy. The weather alone is no proof. If you cannot ask, say that the ride may have been wet, and save nothing.
+- Save the answer with log_ride, whether yes or no: the source's weather as it is, and what the user said in their own words in note. Also save a ride the user calls wet unasked.
+- A job with wet_factor counts each wet km as that many km, so list_due makes it due sooner. The real km never change: do not adjust an odometer for the weather. If the waxing or brake pad job of a bike with wet rides has no wet_factor, offer 2 as a first guess.
 
 If something was entered wrong, undo_last takes back the latest change. For older mistakes use update_service, update_part or correct_use. Say what was undone.
 Use the exact bike and job names from list_jobs. Ask before creating a bike or job the user did not mention.`
@@ -75,6 +79,8 @@ type Store interface {
 	Shares(ctx context.Context) ([]store.Share, error)
 	ShareParts(ctx context.Context, bike, with string, types []string, on time.Time, withKm float64) error
 	StopSharing(ctx context.Context, bike, with string, types []string, on time.Time, withKm float64) error
+	SaveRide(ctx context.Context, id int64, r maintenance.Ride) (maintenance.Ride, error)
+	Rides(ctx context.Context, bike string, since *time.Time) ([]maintenance.Ride, error)
 	UndoLast(ctx context.Context) (undone store.Change, previous *store.Change, err error)
 	Ping(ctx context.Context) error
 }
@@ -94,12 +100,13 @@ type jobOut struct {
 	Paused     bool     `json:"paused,omitempty"`
 	PartType   string   `json:"part_type,omitempty"`
 	TopUpKm    float64  `json:"top_up_km,omitempty"`
+	WetFactor  float64  `json:"wet_factor,omitempty" jsonschema:"how many km each wet km counts for"`
 	StartDate  string   `json:"start_date,omitempty"`
 	StartKm    *float64 `json:"start_km,omitempty"`
 }
 
 func toJobOut(j maintenance.Job) jobOut {
-	return jobOut{j.Bike, j.Name, j.EveryKm, j.EveryHours, j.EveryDays, j.Notes, j.Paused, j.PartType, j.TopUpKm, dateString(j.StartOn), j.StartKm}
+	return jobOut{j.Bike, j.Name, j.EveryKm, j.EveryHours, j.EveryDays, j.Notes, j.Paused, j.PartType, j.TopUpKm, j.WetFactor, dateString(j.StartOn), j.StartKm}
 }
 
 type empty struct{}
@@ -218,6 +225,10 @@ func (t *tools) listDue(ctx context.Context, _ *mcp.CallToolRequest, in listDueI
 	if err != nil {
 		return nil, out, err
 	}
+	rides, err := t.store.Rides(ctx, "", nil)
+	if err != nil {
+		return nil, out, err
+	}
 	advice, err := t.store.History(ctx, store.VisitFilter{OpenAdvice: true})
 	if err != nil {
 		return nil, out, err
@@ -248,7 +259,7 @@ func (t *tools) listDue(ctx context.Context, _ *mcp.CallToolRequest, in listDueI
 			continue
 		}
 		if j.PartType != "" {
-			out.Jobs = append(out.Jobs, partJobDue(j, parts, partRecords, odometers, today))
+			out.Jobs = append(out.Jobs, partJobDue(j, parts, partRecords, rides, odometers, today))
 			continue
 		}
 		reading := maintenance.Reading{OdometerKm: odometers.Get(j.Bike)}
@@ -257,7 +268,14 @@ func (t *tools) listDue(ctx context.Context, _ *mcp.CallToolRequest, in listDueI
 		}
 		d := dueOut{Bike: j.Bike, Job: j.Name, Notes: j.Notes}
 		rec := records[j.ID]
-		reading.TopUpKm = rec.TopUpKm
+		since := j.StartOn
+		if rec.Last != nil {
+			since = &rec.Last.DoneOn
+		}
+		reading.WetKm = maintenance.WetKm(rides, j.Bike, since, nil)
+		if rec.TopUp != nil {
+			reading.TopUpKm, reading.TopUpWetKm = rec.TopUp.OdometerKm, maintenance.WetKm(rides, j.Bike, since, &rec.TopUp.DoneOn)
+		}
 		if rec.Last != nil {
 			d.LastDone = rec.Last.DoneOn.Format(maintenance.DateLayout)
 		} else if j.StartOn != nil {
@@ -342,6 +360,7 @@ type saveJobIn struct {
 	Paused     *bool    `json:"paused,omitempty" jsonschema:"true stops reminders and keeps the history"`
 	PartType   *string  `json:"part_type,omitempty" jsonschema:"make the job follow the part of this type on the bike, such as Chain, and count its km; empty string stops that"`
 	TopUpKm    *float64 `json:"top_up_km,omitempty" jsonschema:"how many km a quick top-up is good for, such as wax from a bottle; 0 removes it"`
+	WetFactor  *float64 `json:"wet_factor,omitempty" jsonschema:"count each km ridden wet as this many, such as 2 for waxing or brake pads; 0 removes it"`
 	StartDate  string   `json:"start_date,omitempty" jsonschema:"YYYY-MM-DD; if nobody knows when it was last done, count from this day, such as when the bike was new"`
 	StartKm    *float64 `json:"start_km,omitempty" jsonschema:"total km on the bike on start_date; needed if the job counts km"`
 	NewName    *string  `json:"new_name,omitempty" jsonschema:"rename the job"`
@@ -355,7 +374,7 @@ func (t *tools) saveJob(ctx context.Context, _ *mcp.CallToolRequest, in saveJobI
 	j, err := t.store.SaveJob(ctx, store.JobChange{
 		Bike: in.Bike, Name: in.Job, EveryKm: in.EveryKm, EveryHours: in.EveryHours,
 		EveryDays: in.EveryDays, Notes: in.Notes, Paused: in.Paused, PartType: in.PartType,
-		TopUpKm: in.TopUpKm, StartOn: start, StartKm: in.StartKm, NewName: in.NewName,
+		TopUpKm: in.TopUpKm, WetFactor: in.WetFactor, StartOn: start, StartKm: in.StartKm, NewName: in.NewName,
 	})
 	return nil, toJobOut(j), err
 }
@@ -451,6 +470,10 @@ func (t *tools) register(s *mcp.Server) {
 		Description: "Delete a part entered by mistake, with its history and the services logged on it. To stop using a part, retire it instead."}, t.deletePart)
 	addTool(s, &mcp.Tool{Name: "share_parts", Annotations: edit,
 		Description: "Say that types of part on one bike are also used on another, such as an indoor trainer or a second bike with the same pedals, so they count the km of both. New parts of those types are shared too. Set stop to end it."}, t.shareParts)
+	addTool(s, &mcp.Tool{Name: "log_ride", Annotations: edit,
+		Description: "Save whether a ride was wet or muddy, with its weather and the user's note. Wet km count extra for jobs with a wet_factor; real km stay as they are. Logging the same ride again corrects it."}, t.logRide)
+	addTool(s, &mcp.Tool{Name: "list_rides", Annotations: read,
+		Description: "List the rides whose conditions were saved, wet or not, newest first. It is not a list of all rides."}, t.listRides)
 	addTool(s, &mcp.Tool{Name: "undo_last", Annotations: change,
 		Description: "Take back the latest change to the log, whatever it was. Each call goes one change further back, up to 100."}, t.undoLast)
 }

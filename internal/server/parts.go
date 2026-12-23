@@ -45,8 +45,7 @@ type partJob struct {
 }
 
 type partRecord struct {
-	last    *maintenance.PartService
-	topUpKm *float64
+	last, topUp *maintenance.PartService
 }
 
 // partRecords finds the latest service and top-up of each job on each part. Jobs
@@ -58,7 +57,7 @@ func (t *tools) partRecords(ctx context.Context) (map[partJob]partRecord, error)
 		k := partJob{w.PartID, key(w.Job)}
 		rec := out[k]
 		if w.TopUp {
-			rec.topUpKm = &w.PartKm
+			rec.topUp = &w.PartService
 		} else {
 			rec.last = &w.PartService
 		}
@@ -67,7 +66,7 @@ func (t *tools) partRecords(ctx context.Context) (map[partJob]partRecord, error)
 	return out, err
 }
 
-func partJobDue(j maintenance.Job, parts []maintenance.Part, records map[partJob]partRecord, odometers maintenance.Odometers, today time.Time) dueOut {
+func partJobDue(j maintenance.Job, parts []maintenance.Part, records map[partJob]partRecord, rides []maintenance.Ride, odometers maintenance.Odometers, today time.Time) dueOut {
 	d := dueOut{Bike: j.Bike, Job: j.Name, Notes: j.Notes}
 	i := slices.IndexFunc(parts, func(p maintenance.Part) bool {
 		u, fitted := p.Fitted()
@@ -83,7 +82,7 @@ func partJobDue(j maintenance.Job, parts []maintenance.Part, records map[partJob
 	if rec.last != nil {
 		d.LastDone = rec.last.DoneOn.Format(maintenance.DateLayout)
 	}
-	r := maintenance.EvaluatePart(j, parts[i], rec.last, rec.topUpKm, odometers, today)
+	r := maintenance.EvaluatePart(j, parts[i], rec.last, rec.topUp, rides, odometers, today)
 	d.Status, d.Usage, d.Missing = string(r.Status), r.Usage, r.Missing
 	for _, p := range parts {
 		_, fitted := p.Fitted()
@@ -104,7 +103,7 @@ func replacementsDue(parts []maintenance.Part, retired map[string]bool, odometer
 			continue
 		}
 		job := maintenance.Job{Bike: u.Bike, Name: "Replace " + strings.ToLower(p.Type), EveryKm: p.ReplaceKm}
-		r := maintenance.EvaluatePart(job, p, nil, nil, odometers, today)
+		r := maintenance.EvaluatePart(job, p, nil, nil, nil, odometers, today)
 		out = append(out, dueOut{Bike: u.Bike, Job: job.Name, Part: p.Label(), Status: string(r.Status), Usage: r.Usage, Missing: r.Missing, Notes: p.Notes})
 	}
 	return out

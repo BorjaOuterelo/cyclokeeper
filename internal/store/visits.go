@@ -218,8 +218,8 @@ func withBike(others maintenance.Odometers, bike string, km *float64) maintenanc
 
 // JobRecord is what a job needs to know about its past.
 type JobRecord struct {
-	Last    *maintenance.Service // nil if only topped up
-	TopUpKm *float64
+	Last  *maintenance.Service // nil if only topped up
+	TopUp *maintenance.Service
 }
 
 // JobRecords returns the latest service and top-up of each job, by job ID.
@@ -242,7 +242,7 @@ func (s *Store) JobRecords(ctx context.Context) (map[int64]JobRecord, error) {
 	for _, x := range rows { // oldest first, so the latest stays
 		rec := out[x.jobID]
 		if x.topUp {
-			rec.TopUpKm = x.OdometerKm
+			rec.TopUp = &x.Service
 		} else {
 			rec.Last = &x.Service
 		}

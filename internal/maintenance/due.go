@@ -35,6 +35,9 @@ type Job struct {
 	// TopUpKm is how far a quick top-up, such as wax from a bottle, carries the
 	// job. 0 means the job has no top-ups.
 	TopUpKm float64
+	// WetFactor is how many km each wet km counts for, such as 2 for waxing. 0
+	// means that wet rides count like any other.
+	WetFactor float64
 	// StartOn and StartKm say where to count from while the job was never logged.
 	StartOn *time.Time
 	StartKm *float64
@@ -58,6 +61,12 @@ func (j Job) Validate() error {
 	}
 	if j.TopUpKm > j.EveryKm {
 		return errors.New("top_up_km needs every_km, and cannot be longer than it")
+	}
+	if j.WetFactor != 0 && !(j.WetFactor >= 1 && j.WetFactor <= 10) {
+		return errors.New("wet_factor must be between 1 and 10, or 0 to remove it")
+	}
+	if j.WetFactor != 0 && j.EveryKm == 0 {
+		return errors.New("wet_factor needs every_km")
 	}
 	if j.StartKm != nil && !(*j.StartKm >= 0) {
 		return errors.New("the starting km cannot be negative")
@@ -84,6 +93,8 @@ type Reading struct {
 	OdometerKm *float64 // total km on the bike
 	Hours      *float64 // riding hours since the job was last done
 	TopUpKm    *float64 // odometer at the latest top-up
+	WetKm      float64  // km ridden wet since the job was last done
+	TopUpWetKm float64  // the part of WetKm before the latest top-up
 }
 
 // Status says how urgent a job is.
@@ -158,14 +169,21 @@ func Evaluate(j Job, last *Service, r Reading, today time.Time) Result {
 			need("odometer reading %.0f km is below the %.0f km logged at the last service; check it", *r.OdometerKm, *last.OdometerKm)
 		default:
 			limit, unit := j.EveryKm, "km"
+			// Wet km count extra towards the job. The distance itself never changes.
+			extra, wet := max(0, j.WetFactor-1), min(r.WetKm, used)
 			if r.TopUpKm != nil && j.TopUpKm > 0 {
 				// Top-ups buy time, but never more than one extra interval.
-				limit = min(max(limit, *r.TopUpKm-*last.OdometerKm+j.TopUpKm), 2*limit)
+				atTopUp := *r.TopUpKm - *last.OdometerKm
+				atTopUp += extra * min(r.TopUpWetKm, wet, max(0, atTopUp))
+				limit = min(max(limit, atTopUp+j.TopUpKm), 2*limit)
+			}
+			if extra*wet > 0 {
+				unit += fmt.Sprintf(" (%.0f ridden, %.0f of them wet)", used, wet)
 			}
 			if limit > j.EveryKm {
-				unit = "km, stretched by a top-up"
+				unit += ", stretched by a top-up"
 			}
-			measure(used, limit, unit)
+			measure(used+extra*wet, limit, unit)
 		}
 	}
 	if j.EveryHours > 0 {

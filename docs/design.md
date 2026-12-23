@@ -31,6 +31,9 @@ Strava does have a parts list, but its connector doesn't expose it, so an assist
 
 - **The code decides what is due, not the model.** The assistant only fetches readings and passes them in. The rules are in `internal/maintenance`, free of I/O and fully tested.
 - **Readings are not stored.** Only the odometer logged with a service is kept, because the next due point can't be computed without it.
+- **Only rides with something to remember are stored**: whether the bike got wet, in the rider's words, with the weather as the source gave it. The rider's answer decides, because the weather misses wet roads and mud. The assistant passes all of it in.
+- **Wet km count extra towards a job, never as distance.** The factor belongs to the job, since rain matters for wax and not for sealant. Real km, statistics and replacement distances stay true.
+- **Work done on the day of a ride counts as done after it.** Only dates are known, and cleaning up after a wet ride is the usual order.
 - **A part is a list of uses.** Each use is a stretch on one bike, closed with its distance. Total km is the sum, so rotation and moving between bikes need no special cases, and history can be imported with distances alone.
 - **One part of each type per bike**, with Strava's type names. Fitting one takes off the other, so there is no separate step to forget.
 - **A job can follow a part type.** It then counts the km of the part now fitted, against that part's own last service.

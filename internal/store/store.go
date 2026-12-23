@@ -104,6 +104,7 @@ ALTER TABLE parts ADD COLUMN seller TEXT NOT NULL DEFAULT '';
 ALTER TABLE parts ADD COLUMN set_name TEXT NOT NULL DEFAULT '' COLLATE NOCASE;
 
 ALTER TABLE jobs ADD COLUMN top_up_km REAL NOT NULL DEFAULT 0;
+ALTER TABLE jobs ADD COLUMN wet_factor REAL NOT NULL DEFAULT 0;
 ALTER TABLE jobs ADD COLUMN start_on TEXT;
 ALTER TABLE jobs ADD COLUMN start_km REAL;
 
@@ -142,6 +143,21 @@ DROP TABLE services;
 CREATE INDEX visits_by_date ON visits (done_on, id);
 CREATE INDEX work_by_visit ON work (visit_id);
 CREATE INDEX work_by_part ON work (part_id) WHERE part_id IS NOT NULL;
+
+CREATE TABLE rides (
+	id            INTEGER PRIMARY KEY,
+	bike_id       INTEGER NOT NULL REFERENCES bikes(id),
+	ridden_on     TEXT NOT NULL,
+	km            REAL NOT NULL,
+	wet           INTEGER NOT NULL,
+	note          TEXT NOT NULL DEFAULT '',
+	source_id     TEXT NOT NULL DEFAULT '',
+	condition     TEXT NOT NULL DEFAULT '',
+	temperature_c REAL,
+	humidity      REAL,
+	wind_ms       REAL
+);
+CREATE UNIQUE INDEX one_ride_per_source_id ON rides (source_id) WHERE source_id <> '';
 
 CREATE TABLE changes (
 	id      INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -302,6 +318,7 @@ type JobChange struct {
 	Paused     *bool
 	PartType   *string // "" stops following a part
 	TopUpKm    *float64
+	WetFactor  *float64
 	StartOn    *time.Time
 	StartKm    *float64
 	NewName    *string
@@ -329,6 +346,7 @@ func (s *Store) SaveJob(ctx context.Context, c JobChange) (maintenance.Job, erro
 		set(&j.Paused, c.Paused)
 		set(&j.PartType, c.PartType)
 		set(&j.TopUpKm, c.TopUpKm)
+		set(&j.WetFactor, c.WetFactor)
 		if c.StartOn != nil {
 			j.StartOn = c.StartOn
 		}
@@ -358,16 +376,16 @@ func (s *Store) SaveJob(ctx context.Context, c JobChange) (maintenance.Job, erro
 			id = j.ID
 		}
 		return tx.QueryRowContext(ctx, `
-			INSERT INTO jobs (id, bike_id, name, every_km, every_hours, every_days, notes, paused, part_type, top_up_km, start_on, start_km)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			INSERT INTO jobs (id, bike_id, name, every_km, every_hours, every_days, notes, paused, part_type, top_up_km, wet_factor, start_on, start_km)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT (id) DO UPDATE SET name = excluded.name,
 				every_km = excluded.every_km, every_hours = excluded.every_hours,
 				every_days = excluded.every_days, notes = excluded.notes, paused = excluded.paused,
-				part_type = excluded.part_type, top_up_km = excluded.top_up_km,
+				part_type = excluded.part_type, top_up_km = excluded.top_up_km, wet_factor = excluded.wet_factor,
 				start_on = excluded.start_on, start_km = excluded.start_km
 			RETURNING id`,
 			id, bikeID, j.Name, j.EveryKm, j.EveryHours, j.EveryDays, j.Notes, j.Paused, j.PartType,
-			j.TopUpKm, dateOrNil(j.StartOn), j.StartKm).Scan(&saved.ID)
+			j.TopUpKm, j.WetFactor, dateOrNil(j.StartOn), j.StartKm).Scan(&saved.ID)
 	})
 	return saved, err
 }
@@ -387,13 +405,13 @@ func set[T any](dst *T, v *T) {
 }
 
 const selectJobs = `SELECT j.id, b.name, j.name, j.every_km, j.every_hours, j.every_days, j.notes, j.paused, j.part_type,
-		j.top_up_km, j.start_on, j.start_km
+		j.top_up_km, j.wet_factor, j.start_on, j.start_km
 	FROM jobs j JOIN bikes b ON b.id = j.bike_id `
 
 func scanJob(r *sql.Rows) (j maintenance.Job, err error) {
 	var start sql.NullString
 	if err = r.Scan(&j.ID, &j.Bike, &j.Name, &j.EveryKm, &j.EveryHours, &j.EveryDays, &j.Notes, &j.Paused, &j.PartType,
-		&j.TopUpKm, &start, &j.StartKm); err != nil {
+		&j.TopUpKm, &j.WetFactor, &start, &j.StartKm); err != nil {
 		return
 	}
 	j.StartOn, err = parseDate(start)

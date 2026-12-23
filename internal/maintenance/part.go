@@ -173,15 +173,15 @@ func (p Part) Km(odometers Odometers) (float64, error) {
 }
 
 // EvaluatePart works out the state of a job that counts the km of a part. last
-// is the job's latest service on that same part and topUp the part's km at the
-// latest top-up. Without a service, the job counts from when the part was new.
-func EvaluatePart(j Job, p Part, last *PartService, topUp *float64, odometers Odometers, today time.Time) Result {
+// is the job's latest service on that same part and topUp its latest top-up.
+// Without a service, the job counts from when the part was new.
+func EvaluatePart(j Job, p Part, last, topUp *PartService, rides []Ride, odometers Odometers, today time.Time) Result {
 	km, err := p.Km(odometers)
 	if err != nil && j.EveryKm > 0 {
 		// Calendar intervals can still make it due.
 		r := Result{Status: NeedsReading, Missing: strings.Split(err.Error(), "\n")}
 		if j.EveryDays > 0 {
-			byDate := EvaluatePart(Job{Bike: j.Bike, Name: j.Name, EveryDays: j.EveryDays}, p, last, topUp, odometers, today)
+			byDate := EvaluatePart(Job{Bike: j.Bike, Name: j.Name, EveryDays: j.EveryDays}, p, last, topUp, rides, odometers, today)
 			r.Usage = byDate.Usage
 			if byDate.Status.Rank() < r.Status.Rank() {
 				r.Status = byDate.Status
@@ -197,7 +197,16 @@ func EvaluatePart(j Job, p Part, last *PartService, topUp *float64, odometers Od
 	} else if j.EveryDays > 0 {
 		return Evaluate(j, nil, Reading{}, today)
 	}
-	return Evaluate(j, &base, Reading{OdometerKm: &km, TopUpKm: topUp}, today)
+	r := Reading{OdometerKm: &km}
+	var since *time.Time
+	if last != nil {
+		since = &last.DoneOn
+	}
+	r.WetKm = p.WetKm(rides, since, nil)
+	if topUp != nil {
+		r.TopUpKm, r.TopUpWetKm = &topUp.PartKm, p.WetKm(rides, since, &topUp.DoneOn)
+	}
+	return Evaluate(j, &base, r, today)
 }
 
 // PartService is a service done on a part.

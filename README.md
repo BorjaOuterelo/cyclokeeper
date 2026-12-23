@@ -87,6 +87,14 @@ Wax from a bottle in the middle of a trip helps, but it isn't a full waxing. Say
 
 A top-up then postpones the job by that much, never by more than one extra interval, and doesn't restart it. And when a chain is due, Cyclokeeper says whether the one on the shelf is waxed and ready.
 
+### Rain and mud
+
+Wet rides strip wax and wear brake pads sooner. Say how much on the job:
+
+> Count wet km double for waxing the chain.
+
+When your ride source shows rain, or your ride's title mentions mud, the assistant asks whether the bike got wet. Your answer is saved with the weather, so later checks know about it: after 100 wet and 60 dry km, the wax is at 260 of 300 km. The chain's real distance stays 160 km.
+
 ### Wheels and other sets
 
 Give the parts you swap together a set name, and swap them in one sentence:
@@ -146,6 +154,8 @@ In an assistant that can run scheduled tasks with your connectors, schedule this
 | `merge_parts` | Joins entries that are really one part |
 | `delete_part` | Removes a part entered by mistake |
 | `share_parts` | Shares parts between two bikes, or a bike and a trainer |
+| `log_ride` | Saves whether a ride was wet or muddy, with its weather and your note |
+| `list_rides` | Lists the rides saved that way |
 | `undo_last` | Takes back the latest change |
 
 ## Settings

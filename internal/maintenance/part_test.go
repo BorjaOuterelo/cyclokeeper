@@ -53,7 +53,7 @@ func TestEvaluatePart(t *testing.T) {
 		"unknown start date":                 {both, unknownDate, nil, Odometers{"road": 10}, NeverLogged},
 		"unknown start date, km only":        {wax, unknownDate, nil, Odometers{"road": 10}, OK},
 	} {
-		if got := EvaluatePart(tt.job, tt.part, tt.last, nil, tt.odo, day("2026-04-15")); got.Status != tt.want {
+		if got := EvaluatePart(tt.job, tt.part, tt.last, nil, nil, tt.odo, day("2026-04-15")); got.Status != tt.want {
 			t.Errorf("%s: %+v, want %s", name, got, tt.want)
 		}
 	}
@@ -93,7 +93,7 @@ func TestSharedKmCount(t *testing.T) {
 	if km, err := c.Km(Odometers{"road": 1100, "turbo": 550}); err != nil || km != 350 {
 		t.Errorf("km = %v, %v; want 350", km, err)
 	}
-	got := EvaluatePart(Job{Bike: "Road", Name: "wax", EveryKm: 300}, c, nil, nil, Odometers{}, day("2026-04-15"))
+	got := EvaluatePart(Job{Bike: "Road", Name: "wax", EveryKm: 300}, c, nil, nil, nil, Odometers{}, day("2026-04-15"))
 	if got.Status != NeedsReading || len(got.Missing) != 2 {
 		t.Errorf("want both odometers asked for, got %+v", got)
 	}
