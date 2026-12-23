@@ -83,6 +83,14 @@ func (s *Store) UpdateVisit(ctx context.Context, id int64, c VisitChange) (out m
 			}
 		}
 		if c.Work != nil {
+			// The wax may have changed since, so the same wax keeps its factor.
+			for i, w := range c.Work {
+				for _, old := range v.Work {
+					if w.WaxID != nil && old.WaxID != nil && *w.WaxID == *old.WaxID {
+						c.Work[i].WaxFactor = old.WaxFactor
+					}
+				}
+			}
 			v.Work = c.Work
 		}
 		if err := v.Check(); err != nil {
@@ -159,9 +167,9 @@ func saveWork(ctx context.Context, tx *sql.Tx, v maintenance.Visit, others maint
 		if err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO work (visit_id, job_id, title, top_up, products, note, measurements, part_id, part_km, wax_id)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, v.ID, jobID, strings.TrimSpace(w.Title), w.TopUp, w.Products, w.Note,
-			string(measurements), w.PartID, w.PartKm, w.WaxID); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO work (visit_id, job_id, title, top_up, products, note, measurements, part_id, part_km, wax_id, wax_factor)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, v.ID, jobID, strings.TrimSpace(w.Title), w.TopUp, w.Products, w.Note,
+			string(measurements), w.PartID, w.PartKm, w.WaxID, w.WaxFactor); err != nil {
 			return err
 		}
 	}
@@ -240,12 +248,12 @@ func (s *Store) JobRecords(ctx context.Context) (map[int64]JobRecord, error) {
 	}
 	rows, err := collect(ctx, s.db, func(r *sql.Rows) (x row, err error) {
 		var doneOn string
-		if err = r.Scan(&x.jobID, &x.topUp, &doneOn, &x.OdometerKm); err != nil {
+		if err = r.Scan(&x.jobID, &x.topUp, &doneOn, &x.OdometerKm, &x.Lasts); err != nil {
 			return
 		}
 		x.DoneOn, err = time.Parse(maintenance.DateLayout, doneOn)
 		return
-	}, `SELECT w.job_id, w.top_up, v.done_on, v.odometer_km FROM work w JOIN visits v ON v.id = w.visit_id
+	}, `SELECT w.job_id, w.top_up, v.done_on, v.odometer_km, w.wax_factor FROM work w JOIN visits v ON v.id = w.visit_id
 		WHERE w.job_id IS NOT NULL ORDER BY v.done_on, v.id, w.id`)
 	out := map[int64]JobRecord{}
 	for _, x := range rows { // oldest first, so the latest stays
@@ -272,12 +280,12 @@ type PartWork struct {
 func (s *Store) PartWork(ctx context.Context) ([]PartWork, error) {
 	return collect(ctx, s.db, func(r *sql.Rows) (x PartWork, err error) {
 		var doneOn string
-		if err = r.Scan(&x.PartID, &x.Job, &x.TopUp, &doneOn, &x.PartKm); err != nil {
+		if err = r.Scan(&x.PartID, &x.Job, &x.TopUp, &doneOn, &x.PartKm, &x.Lasts); err != nil {
 			return
 		}
 		x.DoneOn, err = time.Parse(maintenance.DateLayout, doneOn)
 		return
-	}, `SELECT w.part_id, j.name, w.top_up, v.done_on, w.part_km
+	}, `SELECT w.part_id, j.name, w.top_up, v.done_on, w.part_km, w.wax_factor
 		FROM work w JOIN visits v ON v.id = w.visit_id JOIN jobs j ON j.id = w.job_id
 		WHERE w.part_id IS NOT NULL ORDER BY v.done_on, v.id, w.id`)
 }
@@ -339,7 +347,7 @@ func loadVisits(ctx context.Context, q querier, where string, args ...any) ([]ma
 		var measurements string
 		var job, kind, name, brand, model, wax, product sql.NullString
 		if err = r.Scan(&w.visitID, &job, &w.Title, &w.TopUp, &w.Products, &w.Note, &measurements, &w.PartID, &w.PartKm,
-			&kind, &name, &brand, &model, &w.WaxID, &wax, &product); err != nil {
+			&kind, &name, &brand, &model, &w.WaxID, &w.WaxFactor, &wax, &product); err != nil {
 			return
 		}
 		w.Job = job.String
@@ -352,7 +360,7 @@ func loadVisits(ctx context.Context, q querier, where string, args ...any) ([]ma
 		err = json.Unmarshal([]byte(measurements), &w.Measurements)
 		return
 	}, `SELECT w.visit_id, j.name, w.title, w.top_up, w.products, w.note, w.measurements, w.part_id, w.part_km, p.type, p.name, p.brand, p.model,
-			w.wax_id, x.name, x.product
+			w.wax_id, w.wax_factor, x.name, x.product
 		FROM work w LEFT JOIN jobs j ON j.id = w.job_id LEFT JOIN parts p ON p.id = w.part_id LEFT JOIN waxes x ON x.id = w.wax_id ORDER BY w.id`)
 	if err != nil {
 		return nil, err

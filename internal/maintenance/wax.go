@@ -28,8 +28,11 @@ type Wax struct {
 	EmptiedOn  *time.Time // nil while in use
 	MaxWaxings int        // change it after this many waxings; 0 is no limit
 	MaxKm      float64    // change it after this many km; 0 is no limit
-	Additives  []Additive
-	Waxings    []Waxing // oldest first
+	// LastsFactor is how many times a job's every_km a waxing with it lasts, such
+	// as 1.5 with an additive for endurance. 0 means once, like plain wax.
+	LastsFactor float64
+	Additives   []Additive
+	Waxings     []Waxing // oldest first
 }
 
 // Waxing is one chain waxed in a pot.
@@ -51,6 +54,9 @@ func (w Wax) Validate() error {
 	}
 	if w.MaxWaxings < 0 || !(w.MaxKm >= 0) { // also catches NaN
 		return errors.New("limits cannot be negative")
+	}
+	if w.LastsFactor != 0 && !(w.LastsFactor >= 0.2 && w.LastsFactor <= 5) {
+		return errors.New("lasts_factor must be between 0.2 and 5; 1 is like plain wax")
 	}
 	if w.EmptiedOn != nil && w.EmptiedOn.Before(w.FilledOn) {
 		return errors.New("the wax cannot be emptied before it was filled")

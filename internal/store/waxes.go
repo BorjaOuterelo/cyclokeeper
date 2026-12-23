@@ -1,6 +1,7 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -21,17 +22,18 @@ type WaxChange struct {
 	FilledOn, EmptiedOn  *time.Time // a new filling needs FilledOn
 	MaxWaxings           *int
 	MaxKm                *float64
+	LastsFactor          *float64               // needed with Add; it then counts from now on, otherwise for the whole filling
 	Additives            []maintenance.Additive // replaces the whole list
 	Add                  []maintenance.Additive // goes on top of the list
 	PastJob              string                 // links what was logged for this job while the wax was in the pot
 }
 
-const selectWaxes = "SELECT id, name, product, notes, filled_on, emptied_on, max_waxings, max_km, additives FROM waxes "
+const selectWaxes = "SELECT id, name, product, notes, filled_on, emptied_on, max_waxings, max_km, lasts_factor, additives FROM waxes "
 
 func scanWax(r *sql.Rows) (w maintenance.Wax, err error) {
 	var filled, additives string
 	var emptied sql.NullString
-	if err = r.Scan(&w.ID, &w.Name, &w.Product, &w.Notes, &filled, &emptied, &w.MaxWaxings, &w.MaxKm, &additives); err != nil {
+	if err = r.Scan(&w.ID, &w.Name, &w.Product, &w.Notes, &filled, &emptied, &w.MaxWaxings, &w.MaxKm, &w.LastsFactor, &additives); err != nil {
 		return
 	}
 	if w.FilledOn, err = time.Parse(maintenance.DateLayout, filled); err != nil {
@@ -134,6 +136,10 @@ func (s *Store) SaveWax(ctx context.Context, c WaxChange) (out maintenance.Wax, 
 		set(&w.FilledOn, c.FilledOn)
 		set(&w.MaxWaxings, c.MaxWaxings)
 		set(&w.MaxKm, c.MaxKm)
+		set(&w.LastsFactor, c.LastsFactor)
+		if len(c.Add) > 0 && c.LastsFactor == nil {
+			return fmt.Errorf("say how long a waxing lasts now: give lasts_factor, 1 if like plain wax; it was %g", cmp.Or(w.LastsFactor, 1))
+		}
 		if c.EmptiedOn != nil {
 			w.EmptiedOn = c.EmptiedOn
 		}
@@ -159,14 +165,19 @@ func (s *Store) SaveWax(ctx context.Context, c WaxChange) (out maintenance.Wax, 
 			return err
 		}
 		if err := tx.QueryRowContext(ctx, `
-			INSERT INTO waxes (id, name, product, notes, filled_on, emptied_on, max_waxings, max_km, additives)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+			INSERT INTO waxes (id, name, product, notes, filled_on, emptied_on, max_waxings, max_km, lasts_factor, additives)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT (id) DO UPDATE SET name = excluded.name, product = excluded.product, notes = excluded.notes,
 				filled_on = excluded.filled_on, emptied_on = excluded.emptied_on, max_waxings = excluded.max_waxings,
-				max_km = excluded.max_km, additives = excluded.additives
+				max_km = excluded.max_km, lasts_factor = excluded.lasts_factor, additives = excluded.additives
 			RETURNING id`, key, w.Name, w.Product, w.Notes, w.FilledOn.Format(maintenance.DateLayout), dateOrNil(w.EmptiedOn),
-			w.MaxWaxings, w.MaxKm, string(additives)).Scan(&w.ID); err != nil {
+			w.MaxWaxings, w.MaxKm, w.LastsFactor, string(additives)).Scan(&w.ID); err != nil {
 			return err
+		}
+		if c.LastsFactor != nil && len(c.Add) == 0 {
+			if _, err := tx.ExecContext(ctx, "UPDATE work SET wax_factor = ? WHERE wax_id = ?", w.LastsFactor, w.ID); err != nil {
+				return err
+			}
 		}
 		if err := linkPastWaxings(ctx, tx, w, c.PastJob); err != nil {
 			return err
@@ -198,10 +209,10 @@ func linkPastWaxings(ctx context.Context, tx *sql.Tx, w maintenance.Wax, job str
 	if len(jobs) == 0 {
 		return fmt.Errorf("job %q: %w", job, ErrNotFound)
 	}
-	_, err = tx.ExecContext(ctx, `UPDATE work SET wax_id = ? WHERE wax_id IS NULL AND NOT top_up
+	_, err = tx.ExecContext(ctx, `UPDATE work SET wax_id = ?, wax_factor = ? WHERE wax_id IS NULL AND NOT top_up
 		AND job_id IN (SELECT id FROM jobs WHERE name = ?)
 		AND visit_id IN (SELECT id FROM visits WHERE done_on >= ? AND (? IS NULL OR done_on <= ?))`,
-		w.ID, job, w.FilledOn.Format(maintenance.DateLayout), dateOrNil(w.EmptiedOn), dateOrNil(w.EmptiedOn))
+		w.ID, w.LastsFactor, job, w.FilledOn.Format(maintenance.DateLayout), dateOrNil(w.EmptiedOn), dateOrNil(w.EmptiedOn))
 	return err
 }
 
@@ -228,7 +239,8 @@ func resolveWax(ctx context.Context, tx *sql.Tx, w *maintenance.Work) error {
 	case w.WaxID != nil && (w.Job == "" || w.TopUp):
 		return errors.New("wax_id goes with a full waxing job, not with a top-up or one-off work")
 	case w.WaxID != nil:
-		_, err := oneWax(ctx, tx, *w.WaxID)
+		x, err := oneWax(ctx, tx, *w.WaxID)
+		w.WaxFactor = cmp.Or(w.WaxFactor, x.LastsFactor)
 		return err
 	case w.Job == "" || w.TopUp:
 		return nil

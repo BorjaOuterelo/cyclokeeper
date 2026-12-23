@@ -31,7 +31,7 @@ func TestWaxInThePot(t *testing.T) {
 	}
 
 	var pot waxOut
-	c.must("save_wax", obj{"name": "Pot 1", "product": "Acme Hot Wax", "filled_on": "2026-01-15", "max_waxings": 3, "past_job": "wax chain",
+	c.must("save_wax", obj{"name": "Pot 1", "product": "Acme Hot Wax", "filled_on": "2026-01-15", "max_waxings": 3, "past_job": "wax chain", "lasts_factor": 1,
 		"add": []obj{{"product": "Strip Chip", "pieces": 1, "max_pieces": 6, "added_on": "2026-01-15"}}}, &pot)
 	if pot.Times != 1 || *pot.Km != 300 || pot.Status != "ok" || len(pot.Usage) != 2 {
 		t.Errorf("with past waxings: %+v", pot)
@@ -70,8 +70,8 @@ func TestWaxInThePot(t *testing.T) {
 	if !wax("2026-04-20", 2000, obj{"wax_id": 0}) {
 		t.Error("waxing elsewhere refused")
 	}
-	c.must("save_wax", obj{"id": 2, "add": []obj{{"product": "Strip Chip", "pieces": 6, "max_pieces": 6}}}, nil)
-	c.must("save_wax", obj{"id": 2, "add": []obj{{"product": "strip chip", "pieces": 1}}}, &pot)
+	c.must("save_wax", obj{"id": 2, "lasts_factor": 1, "add": []obj{{"product": "Strip Chip", "pieces": 6, "max_pieces": 6}}}, nil)
+	c.must("save_wax", obj{"id": 2, "lasts_factor": 1, "add": []obj{{"product": "strip chip", "pieces": 1}}}, &pot)
 	if pot.Status != "due" || pot.Additives[1].AddedOn != "2026-05-01" {
 		t.Errorf("seven chips = %+v", pot)
 	}
@@ -85,5 +85,51 @@ func TestWaxInThePot(t *testing.T) {
 	c.must("get_history", obj{"limit": 2}, &h)
 	if h.Services[0].Work[0].WaxID != nil || h.Services[1].Work[0].Wax != "Pot 1 #1 (Acme Hot Wax)" {
 		t.Errorf("history = %+v", h)
+	}
+}
+
+func TestTheWaxUsedSetsWhenTheNextWaxingIsDue(t *testing.T) {
+	srv, _ := start(t)
+	c := connect(t, srv.URL)
+	c.must("add_bike", obj{"name": "Road"}, nil)
+	c.must("save_job", obj{"bike": "Road", "job": "Wax chain", "every_km": 200, "part_type": "Chain"}, nil)
+	c.must("fit_part", obj{"bike": "Road", "type": "Chain", "odometer_km": 1000, "date": "2026-01-01"}, nil)
+	c.must("save_wax", obj{"name": "Pot", "filled_on": "2026-01-01"}, nil)
+	wax := func(date string, km float64, id int) {
+		t.Helper()
+		c.must("log_service", obj{"bike": "Road", "job": "Wax chain", "date": date, "odometer_km": km, "wax_id": id}, nil)
+	}
+	check := func(when string, km float64, status, usage string) {
+		t.Helper()
+		var out listDueOut
+		c.must("list_due", obj{"odometers": []obj{{"bike": "Road", "km": km}}}, &out)
+		if j := out.Jobs[0]; j.Status != status || j.Usage[0] != usage {
+			t.Errorf("%s: %s %v, want %s %q", when, j.Status, j.Usage, status, usage)
+		}
+	}
+	chip := []obj{{"product": "Endurance Chip", "pieces": 1}}
+	const longer = " km, 1.5 times the usual 200 because of the wax used"
+
+	wax("2026-01-01", 1000, 1)
+	check("plain wax", 1200, "due", "200 of 200 km")
+	if c.call("save_wax", obj{"id": 1, "add": chip}, nil) {
+		t.Error("additive accepted without saying how long a waxing lasts")
+	}
+	c.must("save_wax", obj{"id": 1, "add": chip, "lasts_factor": 1.5}, nil)
+	check("waxed before the chip went in", 1200, "due", "200 of 200 km")
+	wax("2026-02-01", 1200, 1)
+	check("waxed with the chip", 1400, "ok", "200 of 300"+longer)
+	check("waxed with the chip", 1500, "due", "300 of 300"+longer)
+
+	c.must("save_wax", obj{"replaces": 1, "filled_on": "2026-02-10"}, nil)
+	check("fresh plain wax, chain not waxed yet", 1400, "ok", "200 of 300"+longer)
+	c.must("update_service", obj{"id": 2, "note": "n", "work": []obj{{"job": "Wax chain", "wax_id": 1, "part_km": 200}}}, nil)
+	check("after a correction", 1400, "ok", "200 of 300"+longer)
+	wax("2026-03-01", 1500, 2)
+	check("waxed with fresh plain wax", 1700, "due", "200 of 200 km")
+	c.must("save_wax", obj{"id": 2, "lasts_factor": 1.5}, nil)
+	check("the chip had been forgotten", 1700, "ok", "200 of 300"+longer)
+	if c.call("save_wax", obj{"id": 2, "lasts_factor": 15}, nil) {
+		t.Error("absurd factor accepted")
 	}
 }

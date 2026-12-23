@@ -191,7 +191,7 @@ func EvaluatePart(j Job, p Part, last, topUp *PartService, rides []Ride, odomete
 	}
 	base := Service{OdometerKm: new(float64)}
 	if last != nil {
-		base.DoneOn, base.OdometerKm = last.DoneOn, &last.PartKm
+		base.DoneOn, base.OdometerKm, base.Lasts = last.DoneOn, &last.PartKm, last.Lasts
 	} else if len(p.Uses) > 0 && p.Uses[0].FittedOn != nil {
 		base.DoneOn = *p.Uses[0].FittedOn
 	} else if j.EveryDays > 0 {
@@ -213,6 +213,7 @@ func EvaluatePart(j Job, p Part, last, topUp *PartService, rides []Ride, odomete
 type PartService struct {
 	DoneOn time.Time
 	PartKm float64 // the part's total km at that moment
+	Lasts  float64 // as in Service
 }
 
 // Lasted returns the km between each service and the next, oldest first. The

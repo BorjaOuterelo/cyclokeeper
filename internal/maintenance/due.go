@@ -3,6 +3,7 @@
 package maintenance
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"math"
@@ -86,6 +87,7 @@ func (j Job) Validate() error {
 type Service struct {
 	DoneOn     time.Time
 	OdometerKm *float64
+	Lasts      float64 // how many times every_km it is good for, because of the wax used; 0 is once
 }
 
 // Reading is the usage known right now. Nil means unknown.
@@ -168,7 +170,8 @@ func Evaluate(j Job, last *Service, r Reading, today time.Time) Result {
 		case !ok:
 			need("odometer reading %.0f km is below the %.0f km logged at the last service; check it", *r.OdometerKm, *last.OdometerKm)
 		default:
-			limit, unit := j.EveryKm, "km"
+			every, unit := j.EveryKm*cmp.Or(last.Lasts, 1), "km"
+			limit := every
 			// Wet km count extra towards the job. The distance itself never changes.
 			extra, wet := max(0, j.WetFactor-1), min(r.WetKm, used)
 			if r.TopUpKm != nil && j.TopUpKm > 0 {
@@ -180,7 +183,10 @@ func Evaluate(j Job, last *Service, r Reading, today time.Time) Result {
 			if extra*wet > 0 {
 				unit += fmt.Sprintf(" (%.0f ridden, %.0f of them wet)", used, wet)
 			}
-			if limit > j.EveryKm {
+			if every != j.EveryKm {
+				unit += fmt.Sprintf(", %g times the usual %g because of the wax used", last.Lasts, j.EveryKm)
+			}
+			if limit > every {
 				unit += ", stretched by a top-up"
 			}
 			measure(used+extra*wet, limit, unit)

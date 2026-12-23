@@ -118,6 +118,7 @@ CREATE TABLE waxes (
 	emptied_on  TEXT,
 	max_waxings INTEGER NOT NULL DEFAULT 0,
 	max_km      REAL NOT NULL DEFAULT 0,
+	lasts_factor REAL NOT NULL DEFAULT 0,
 	additives   TEXT NOT NULL DEFAULT '[]'
 );
 
@@ -148,6 +149,7 @@ CREATE TABLE work (
 	part_id      INTEGER REFERENCES parts(id) ON DELETE CASCADE,
 	part_km      REAL,
 	wax_id       INTEGER REFERENCES waxes(id),
+	wax_factor   REAL NOT NULL DEFAULT 0,
 	CHECK ((job_id IS NULL) = (title <> ''))
 );
 INSERT INTO visits (id, bike_id, done_on, odometer_km, cost, note)

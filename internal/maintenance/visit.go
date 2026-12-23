@@ -26,6 +26,7 @@ type Work struct {
 	PartKm       *float64 // that part's total km at that moment
 	Part         string   // the part's label, filled in when reading
 	WaxID        *int64   // the filling of the pot it used, if any; 0 when saving says none
+	WaxFactor    float64  // the LastsFactor of that wax when it was used
 	Wax          string   // the wax's label, filled in when reading
 }
 

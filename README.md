@@ -101,7 +101,13 @@ A pot of wax serves many waxings, and each chain leaves a little dirt in it. Tel
 
 > I filled the pot with hot wax on 1 March and added an endurance chip. Remind me to change it after 30 waxings or 8,000 km.
 
-Each waxing then notes which wax it used. "What's due" says when the pot needs fresh wax, and you can ask how far a waxing lasts with one wax or another. An additive can have a limit of its own, such as at most six stripping chips in one pot. Any brand works.
+An additive can make each waxing last longer:
+
+> With the endurance chip, a waxing lasts 1.5 times as far.
+
+Chains waxed in that pot are then due later, and the interval goes back by itself when you wax with plain wax again.
+
+Each waxing notes which wax it used. "What's due" says when the pot needs fresh wax, and you can ask how far a waxing lasts with one wax or another. An additive can have a limit of its own, such as at most six stripping chips in one pot. Any brand works.
 
 The km are what the chains had ridden before each waxing in that pot, since that riding is what brings the dirt.
 

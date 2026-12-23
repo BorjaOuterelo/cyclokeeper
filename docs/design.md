@@ -37,6 +37,7 @@ Strava does have a parts list, but its connector doesn't expose it, so an assist
 - **Wax is tracked by filling, not by pot.** Fresh wax starts a new count, and past fillings stay to compare. It is not a part: it's on no bike and serves them all.
 - **A pot's km are those its chains had ridden since their last waxing**, because that is the dirt they bring. It needs no current odometer.
 - **Once a job uses tracked wax, a waxing must say which.** Leaving it out is an error, since a missed waxing would hide a pot due for a change.
+- **The wax sets how far a waxing lasts, and the waxing remembers it.** Each one keeps the factor of its wax on that day, so a chip added later or fresh wax never moves the due date of a chain waxed before. The assistant doesn't have to know.
 - **A part is a list of uses.** Each use is a stretch on one bike, closed with its distance. Total km is the sum, so rotation and moving between bikes need no special cases, and history can be imported with distances alone.
 - **One part of each type per bike**, with Strava's type names. Fitting one takes off the other, so there is no separate step to forget.
 - **A job can follow a part type.** It then counts the km of the part now fitted, against that part's own last service.

@@ -68,7 +68,7 @@ func TestUndoRevertsEveryKindOfChange(t *testing.T) {
 		func() error { _, err := s.SaveRide(ctx, 0, wetRide); return err },
 		func() error { r := wetRide; r.Wet = false; _, err := s.SaveRide(ctx, 0, r); return err },
 		func() error {
-			_, err := s.SaveWax(ctx, WaxChange{Name: p("Pot"), FilledOn: &jan, PastJob: "Wax", Add: []maintenance.Additive{{Product: "it's a chip", Pieces: 1, AddedOn: "2026-01-02"}}})
+			_, err := s.SaveWax(ctx, WaxChange{Name: p("Pot"), FilledOn: &jan, PastJob: "Wax", LastsFactor: p(1.5), Add: []maintenance.Additive{{Product: "it's a chip", Pieces: 1, AddedOn: "2026-01-02"}}})
 			return err
 		},
 		func() error { _, err := s.SaveWax(ctx, WaxChange{Replaces: 1, FilledOn: &feb}); return err },
