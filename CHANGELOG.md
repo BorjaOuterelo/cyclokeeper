@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.5.0](https://github.com/BorjaOuterelo/cyclokeeper/compare/v0.4.0...v0.5.0) (2026-12-23)
+
+
+### Features
+
+* add a script that updates to the latest release ([#11](https://github.com/BorjaOuterelo/cyclokeeper/issues/11)) ([f31a315](https://github.com/BorjaOuterelo/cyclokeeper/commit/f31a31539859d2633542225ef1d727020aaad7d7))
+* keep odometer readings and rides from any source ([#14](https://github.com/BorjaOuterelo/cyclokeeper/issues/14)) ([b576349](https://github.com/BorjaOuterelo/cyclokeeper/commit/b576349b2712f4e3575446452e3d0dff85e01d53))
+
+
+### Bug Fixes
+
+* get or fall back on the odometers that a part's km need ([#13](https://github.com/BorjaOuterelo/cyclokeeper/issues/13)) ([c6b7d9d](https://github.com/BorjaOuterelo/cyclokeeper/commit/c6b7d9d8c7df3e94bead2a433ed69aea7c7f805c))
+
 ## [0.4.0](https://github.com/BorjaOuterelo/cyclokeeper/compare/v0.3.0...v0.4.0) (2026-12-23)
 
 
