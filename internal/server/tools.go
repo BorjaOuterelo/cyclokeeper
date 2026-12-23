@@ -30,6 +30,7 @@ This is the short version. Before the first task of a kind, call get_guide with 
 
 Readings:
 - Odometer: the bike's total distance, in km. Convert from metres if needed. For a past date, use the odometer as it was that day.
+- Get them yourself before list_due or list_parts. Ask the user only if you have no ride source.
 - Hours: the moving time of rides on that bike since the date list_due gives. Never estimate it.
 
 What is due:

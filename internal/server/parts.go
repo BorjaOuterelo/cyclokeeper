@@ -138,6 +138,7 @@ type partOut struct {
 	Model          string           `json:"model,omitempty"`
 	Where          string           `json:"where" jsonschema:"the bike it is on, shelf or retired"`
 	TotalKm        *float64         `json:"total_km,omitempty" jsonschema:"missing if the odometer of a bike it is used on was not given"`
+	Missing        []string         `json:"missing,omitempty" jsonschema:"what total_km still needs"`
 	ReplaceAfterKm float64          `json:"replace_after_km,omitempty"`
 	WeightKg       float64          `json:"weight_kg,omitempty"`
 	Price          *float64         `json:"price,omitempty"`
@@ -184,12 +185,13 @@ func dateString(t *time.Time) string {
 
 type listPartsIn struct {
 	Bike           string       `json:"bike,omitempty" jsonschema:"only parts that are or were on this bike"`
-	Odometers      []odometerIn `json:"odometers,omitempty" jsonschema:"current total km of each bike, to work out the km of fitted parts"`
+	Odometers      []odometerIn `json:"odometers,omitempty" jsonschema:"current total km of each bike, to work out the km of fitted parts; get them from the user's ride source first, such as Strava's connector"`
 	IncludeRetired bool         `json:"include_retired,omitempty" jsonschema:"also list retired parts"`
 }
 
 type listPartsOut struct {
 	Parts    []partOut `json:"parts"`
+	NextStep string    `json:"next_step,omitempty" jsonschema:"what to do before answering about km"`
 	Warnings []string  `json:"warnings,omitempty" jsonschema:"mistakes in the dates; tell the user and offer to correct them"`
 }
 
@@ -240,6 +242,7 @@ func (t *tools) listParts(ctx context.Context, _ *mcp.CallToolRequest, in listPa
 		return nil, out, err
 	}
 	var listed []maintenance.Part
+	var unread []string
 	for _, p := range parts {
 		if p.Retired && !in.IncludeRetired {
 			continue
@@ -249,8 +252,21 @@ func (t *tools) listParts(ctx context.Context, _ *mcp.CallToolRequest, in listPa
 		}
 		o := toPartOut(p, odometers)
 		o.Services = summarise(services, p.ID, o.TotalKm)
+		if _, err := p.Km(odometers); err != nil {
+			o.Missing = strings.Split(err.Error(), "\n")
+			for _, u := range p.Uses {
+				if u.DistanceKm == nil && odometers.Get(u.Bike) == nil && !slices.Contains(unread, u.Bike) {
+					unread = append(unread, u.Bike)
+				}
+			}
+		}
 		out.Parts = append(out.Parts, o)
 		listed = append(listed, p)
+	}
+	if len(unread) > 0 {
+		slices.Sort(unread)
+		out.NextStep = "For the missing km, get the current odometer of " + strings.Join(unread, ", ") +
+			" from the user's ride source, such as Strava's official connector, and call list_parts again. Ask the user only if you have no such source."
 	}
 	for _, o := range maintenance.Overlaps(listed) {
 		if in.Bike == "" || key(o.Bike) == key(in.Bike) {

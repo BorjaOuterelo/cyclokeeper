@@ -260,3 +260,36 @@ func TestImportThenMergeWaxes(t *testing.T) {
 		t.Errorf("waxes = %+v", w)
 	}
 }
+
+// Without this, an assistant asks the user for km that it could look up.
+func TestMissingPartKmSayWhereToGetThem(t *testing.T) {
+	srv, _ := start(t)
+	c := connect(t, srv.URL)
+	c.must("add_bike", obj{"name": "Road"}, nil)
+	c.must("add_bike", obj{"name": "Turbo"}, nil)
+	c.must("fit_part", obj{"bike": "Road", "type": "Rear Derailleur", "odometer_km": 1000, "date": "2026-03-01"}, nil)
+	c.must("fit_part", obj{"bike": "Road", "type": "Saddle", "odometer_km": 1000, "date": "2026-03-01"}, nil)
+	c.must("share_parts", obj{"bike": "Road", "with": "Turbo", "types": []string{"Rear Derailleur"}, "with_odometer_km": 500, "date": "2026-03-01"}, nil)
+
+	list := func(odometers ...obj) (out listPartsOut) {
+		t.Helper()
+		c.must("list_parts", obj{"odometers": odometers}, &out)
+		return out
+	}
+	if got := list(); !strings.Contains(got.NextStep, "odometer of Road, Turbo from the user's ride source") {
+		t.Errorf("no readings: %q", got.NextStep)
+	}
+	got := list(obj{"bike": "Road", "km": 1100})
+	if !strings.Contains(got.NextStep, "odometer of Turbo from") {
+		t.Errorf("one reading: %q", got.NextStep)
+	}
+	for _, p := range got.Parts {
+		if shared := p.Type == "Rear Derailleur"; (len(p.Missing) == 1) != shared || (p.TotalKm == nil) != shared {
+			t.Errorf("%s: %v, missing %v", p.Type, p.TotalKm, p.Missing)
+		}
+	}
+	got = list(obj{"bike": "Road", "km": 1100}, obj{"bike": "Turbo", "km": 550})
+	if got.NextStep != "" || len(got.Parts[0].Missing) != 0 {
+		t.Errorf("both readings: %+v", got)
+	}
+}
