@@ -27,7 +27,7 @@ func (withKey) RoundTrip(r *http.Request) (*http.Response, error) {
 
 func start(t *testing.T) (*httptest.Server, *time.Time) {
 	t.Helper()
-	db, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "t.db"))
+	db, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "t.db"), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,6 +118,10 @@ func TestWaxingFromSetupToReminderAndBack(t *testing.T) {
 	c.must("log_service", obj{"bike": "Road", "job": "Wax chain", "odometer_km": 1310}, &logged)
 	expect(status(1320), "ok", "ok")
 
+	if len(logged.Jobs) != 1 || logged.Jobs[0].EveryKm != 300 {
+		t.Errorf("jobs = %+v", logged.Jobs)
+	}
+
 	// Undoing the second wax makes it due again.
 	c.must("delete_service", obj{"id": logged.Logged.ID}, nil)
 	expect(status(1320), "due", "ok")
@@ -168,9 +172,80 @@ func TestMistakesAreRejected(t *testing.T) {
 		"bad date":                 {"log_service", obj{"bike": "Road", "job": "Wax", "odometer_km": 1, "date": "1 May"}},
 		"job without interval":     {"save_job", obj{"bike": "Road", "job": "Nothing"}},
 		"unknown service":          {"delete_service", obj{"id": 99}},
+		"job and work":             {"log_service", obj{"bike": "Road", "job": "Wax", "odometer_km": 1, "work": []obj{{"title": "x"}}}},
+		"nothing done":             {"log_service", obj{"bike": "Road", "odometer_km": 1}},
+		"misspelt other bike":      {"log_service", obj{"bike": "Road", "job": "Wax", "odometer_km": 1, "other_odometers": []obj{{"bike": "Trubo", "km": 1}}}},
+		"misspelt field":           {"log_service", obj{"bike": "Road", "job": "Wax", "odometer_km": 1, "odometr": 2}},
 	} {
 		if c.call(call.tool, call.args, nil) {
 			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
+func TestWorkshopVisitWithAdvice(t *testing.T) {
+	srv, _ := start(t)
+	c := connect(t, srv.URL)
+	c.must("add_bike", obj{"name": "MTB"}, nil)
+	c.must("save_job", obj{"bike": "MTB", "job": "Fork service", "every_hours": 50, "start_date": "2024-05-01"}, nil)
+	due := func() listDueOut {
+		var out listDueOut
+		c.must("list_due", obj{"hours": []obj{{"bike": "MTB", "job": "Fork service", "hours": 80}}}, &out)
+		return out
+	}
+	if got := due(); got.Jobs[0].Status != "due" || !strings.Contains(got.Jobs[0].LastDone, "never") {
+		t.Errorf("counted from new: %+v", got.Jobs)
+	}
+	var v logServiceOut
+	c.must("log_service", obj{"bike": "MTB", "done_by": "Corner Shop", "labour_cost": 60, "parts_cost": 25.5, "advice": "new bushings next time",
+		"work": []obj{{"job": "Fork service", "products": "seal kit"}, {"title": "Bleed rear brake", "measurements": []obj{{"what": "rear pad", "value": 1.2, "unit": "mm"}}}}}, &v)
+	if *v.Logged.Cost != 85.5 || len(v.Logged.Work) != 2 || v.Logged.Work[1].Measurements[0].Unit != "mm" {
+		t.Errorf("logged = %+v", v.Logged)
+	}
+	if got := due(); len(got.Advice) != 1 || got.Advice[0].ServiceID != v.Logged.ID {
+		t.Errorf("advice = %+v", got.Advice)
+	}
+	c.must("update_service", obj{"id": v.Logged.ID, "advice_done": true}, nil)
+	if got := due(); len(got.Advice) != 0 {
+		t.Errorf("advice still open: %+v", got.Advice)
+	}
+}
+
+func TestRetiredBikeGetsNoReminders(t *testing.T) {
+	srv, _ := start(t)
+	c := connect(t, srv.URL)
+	c.must("add_bike", obj{"name": "Old"}, nil)
+	c.must("save_job", obj{"bike": "Old", "job": "Check", "every_days": 30}, nil)
+	c.must("fit_part", obj{"bike": "Old", "type": "Chain", "odometer_km": 0, "replace_after_km": 100}, nil)
+	var jobs listJobsOut
+	c.must("update_bike", obj{"bike": "Old", "new_name": "Older", "retired": true}, &jobs)
+	if len(jobs.Bikes) != 0 || len(jobs.Jobs) != 0 || len(jobs.RetiredBikes) != 1 || jobs.RetiredBikes[0] != "Older" {
+		t.Errorf("jobs = %+v", jobs)
+	}
+	var out listDueOut
+	c.must("list_due", obj{}, &out)
+	if len(out.Jobs) != 0 {
+		t.Errorf("due = %+v", out.Jobs)
+	}
+}
+
+// Clients keep an old output schema and refuse answers with fields it forbids.
+func TestAnswersMayGainFields(t *testing.T) {
+	srv, _ := start(t)
+	list, err := connect(t, srv.URL).s.ListTools(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range list.Tools {
+		b, err := json.Marshal(tool.OutputSchema)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(b), `"properties"`) || strings.Contains(string(b), `"additionalProperties"`) {
+			t.Errorf("%s: output schema = %s", tool.Name, b)
+		}
+		if b, _ = json.Marshal(tool.InputSchema); !strings.Contains(string(b), `"additionalProperties":false`) {
+			t.Errorf("%s accepts misspelt fields", tool.Name)
 		}
 	}
 }

@@ -71,15 +71,74 @@ A job can follow a part instead of the bike. Set waxing up that way and each cha
 
 To bring in a parts list from Strava, open the bike's page there, copy the table and paste it into the chat with "add these parts to Cyclokeeper".
 
-### Indoor trainers
+If you entered a "new" chain in Strava at every waxing, say so. The entries become one chain with its total km and a wax record, and you can ask how far each waxing lasted:
 
-Add the trainer as a bike, with the same name as in Strava, and say which bike you use on it:
+> 2-w1 to 2-w9 are all chain 2, one entry for each wax. How many km do I get out of a wax?
 
-> The road bike goes on the Turbo.
+Lists like that often have two chains on the bike in the same week, which counts those km twice. Cyclokeeper points it out.
 
-The chain, chainrings, derailleurs, pedals and other parts that work indoors then count the km of both. Tyres, brakes and the bike's own cassette count only the road, because the rear wheel is off. The trainer can have its own cassette. This suits direct-drive trainers, where the bike replaces its rear wheel with the trainer.
+Every part gets a permanent number, such as #12, so two chains of the same model never get mixed up. Note the price and the seller to remember what you paid and where to order it again. Say why a part came off, and later you can ask how long your tyres last.
 
-Distances in virtual rides are an estimate of the wear, not a measurement.
+### Quick top-ups and spares
+
+Wax from a bottle in the middle of a trip helps, but it isn't a full waxing. Say how far it carries you:
+
+> A quick wax on the go is good for 100 km.
+
+A top-up then postpones the job by that much, never by more than one extra interval, and doesn't restart it. And when a chain is due, Cyclokeeper says whether the one on the shelf is waxed and ready.
+
+### Rain and mud
+
+Wet rides strip wax and wear brake pads sooner. Say how much on the job:
+
+> Count wet km triple for waxing the chain.
+
+When your ride source shows rain, or your ride's title mentions mud, the assistant asks whether the bike got wet. Your answer is saved with the weather, so later checks know about it: after 50 wet and 60 dry km, the wax is at 210 of 300 km. The chain's real distance stays 110 km. A light spray doesn't count as wet. After a real soaking, dry the chain and wax it again soon, whatever the km say.
+
+### The wax in the pot
+
+A pot of wax serves many waxings, and each chain leaves a little dirt in it. Tell the assistant what is in yours:
+
+> I filled the pot with hot wax on 1 March and added an endurance chip. Remind me to change it after 30 waxings or 8,000 km.
+
+An additive can make each waxing last longer:
+
+> With the endurance chip, a waxing lasts 1.5 times as far.
+
+Chains waxed in that pot are then due later, and the interval goes back by itself when you wax with plain wax again.
+
+Each waxing notes which wax it used. "What's due" says when the pot needs fresh wax, and you can ask how far a waxing lasts with one wax or another. An additive can have a limit of its own, such as at most six stripping chips in one pot. Any brand works.
+
+The km are what the chains had ridden before each waxing in that pot, since that riding is what brings the dirt.
+
+### Wheels and other sets
+
+Give the parts you swap together a set name, and swap them in one sentence:
+
+> The spare wheels with their tyres and cassette are "Winter". Put the winter wheels on the road bike.
+
+### Shared parts and indoor trainers
+
+Some parts serve two bikes: one pair of pedals moved for every ride, or a whole drivetrain when the bike sits on a trainer. Share them instead of recording each swap, and they count the km of both bikes:
+
+> I use the same pedals on the road bike and the gravel bike.
+> The road bike goes on the Turbo, without its rear wheel.
+
+Add a trainer as a bike, with the same name as in Strava. Tyres, brakes and the bike's own cassette then count only the road, and the trainer can have its own cassette. Distances in virtual rides are an estimate of the wear, not a measurement.
+
+### Services and workshop visits
+
+A service can hold several things, recurring or not, with costs, products, measurements and advice:
+
+> The shop serviced the MTB fork and bled the rear brake: 60 labour, 25 parts. They said the bushings need replacing next time.
+
+Open advice comes back with every "what's due" until you say it's done.
+
+### Mistakes
+
+> Undo that.
+
+This takes back the latest change, whatever it was, and can be repeated.
 
 ### Daily reminder
 
@@ -92,19 +151,35 @@ In an assistant that can run scheduled tasks with your connectors, schedule this
 | Tool | What it does |
 |---|---|
 | `list_due` | Works out what is due from current readings |
+| `get_guide` | Gives the assistant the details on one topic: services, parts, wet rides or wax |
 | `list_jobs` | Lists bikes, jobs and intervals |
-| `log_service` | Records that a job was done |
-| `get_history` | Lists past services with km, cost and notes |
-| `add_bike` | Adds a bike |
+| `log_service` | Records work done, from a quick top-up to a workshop visit |
+| `get_history` | Lists past services with work, measurements and costs |
+| `update_service` | Corrects a service, or marks its advice as done |
 | `save_job` | Creates, changes or pauses a job |
-| `delete_service` | Removes an entry logged by mistake |
-| `list_parts` | Lists parts with their km and the services done on them |
+| `delete_service` | Removes a service logged by mistake |
+| `add_bike` | Adds a bike |
+| `update_bike` | Renames or retires a bike |
+| `list_parts` | Lists parts with their km, the services done on them and how long each lasted |
 | `fit_part` | Puts a part on, taking off the one it replaces |
+| `fit_set` | Swaps a whole set, such as winter wheels |
 | `remove_part` | Takes a part off |
+| `import_parts` | Brings in a whole parts list |
 | `add_past_part` | Records a part's earlier use |
-| `update_part` | Changes a part's details or replacement reminder |
-| `set_trainer` | Says which bike is used on an indoor trainer |
+| `update_part` | Changes a part's details, set or replacement reminder |
+| `correct_use` | Corrects the dates or km of a part on a bike |
+| `merge_parts` | Joins entries that are really one part |
 | `delete_part` | Removes a part entered by mistake |
+| `share_parts` | Shares parts between two bikes, or a bike and a trainer |
+| `log_ride` | Saves whether a ride was wet or muddy, with its weather and your note |
+| `list_rides` | Lists the rides saved that way |
+| `save_wax` | Records fresh wax in a pot, its additives and when to change it |
+| `list_waxes` | Lists the wax in each pot, how used it is and how far its waxings lasted |
+| `undo_last` | Takes back the latest change |
+
+### Skill
+
+Cyclokeeper also serves its guides as a skill, `bike-maintenance`, through MCP's [Skills extension](https://modelcontextprotocol.io/extensions/skills/overview). Assistants that support it can load it by themselves, and may ask you first. The others get the same guides from `get_guide`.
 
 ## Settings
 
@@ -112,10 +187,11 @@ In an assistant that can run scheduled tasks with your connectors, schedule this
 |---|---|---|
 | `CYCLOKEEPER_KEY` | required | Access key, at least 32 characters |
 | `CYCLOKEEPER_DB` | `cyclokeeper.db`, or `/data/cyclokeeper.db` in the container | Database file |
+| `CYCLOKEEPER_BACKUPS` | `backups`, beside the database | Folder for backups, or `off` |
 | `CYCLOKEEPER_ADDR` | `:8080` | Address to listen on |
 | `TZ` | UTC | Time zone that decides what "today" is |
 
-All data is in that one database file. To back it up, copy it while the container is stopped.
+All data is in that one database file. Cyclokeeper copies it once a day and before each upgrade, and keeps two weeks of daily copies. They are on the same disk, so include the folder in your own backups. To restore one, stop the container, put the copy in place of the database file and start it again.
 
 ## Contributing
 

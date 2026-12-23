@@ -21,6 +21,8 @@ func TestEvaluate(t *testing.T) {
 	fork := Job{Bike: "MTB", Name: "fork", EveryHours: 50}
 	sealant := Job{Bike: "MTB", Name: "sealant", EveryDays: 90}
 	either := Job{Bike: "Road", Name: "check", EveryKm: 1000, EveryDays: 30}
+	bottle := Job{Bike: "Road", Name: "wax", EveryKm: 300, TopUpKm: 100}
+	fromNew := Job{Bike: "MTB", Name: "fork", EveryHours: 50, StartOn: d("2024-01-01")}
 	at1000 := &Service{DoneOn: day("2026-01-01"), OdometerKm: p(1000)}
 
 	tests := []struct {
@@ -47,6 +49,12 @@ func TestEvaluate(t *testing.T) {
 		{"whichever first: days", either, at1000, Reading{OdometerKm: p(1001)}, "2026-01-31", Due, 0},
 		{"whichever first: km", either, at1000, Reading{OdometerKm: p(2000)}, "2026-01-02", Due, 0},
 		{"due wins over a missing reading", either, at1000, Reading{}, "2026-01-31", Due, 1},
+		{"early top-up changes nothing", bottle, at1000, Reading{OdometerKm: p(1300), TopUpKm: p(1100)}, "2026-01-02", Due, 0},
+		{"top-up buys km", bottle, at1000, Reading{OdometerKm: p(1340), TopUpKm: p(1290)}, "2026-01-02", OK, 0},
+		{"top-up runs out", bottle, at1000, Reading{OdometerKm: p(1390), TopUpKm: p(1290)}, "2026-01-02", Due, 0},
+		{"top-ups cannot go on for ever", bottle, at1000, Reading{OdometerKm: p(1600), TopUpKm: p(1590)}, "2026-01-02", Due, 0},
+		{"never logged but counted from new", fromNew, nil, Reading{Hours: p(60)}, "2026-01-02", Due, 0},
+		{"counted from new, hours unknown", fromNew, nil, Reading{}, "2026-01-02", NeedsReading, 1},
 		{"daily job is not soon at once", Job{Name: "x", EveryDays: 3}, at1000, Reading{}, "2026-01-01", OK, 0},
 	}
 	for _, tt := range tests {
@@ -68,6 +76,11 @@ func TestValidate(t *testing.T) {
 		{Name: " ", EveryKm: 1},
 		{Name: "negative", EveryKm: -1, EveryDays: 3},
 		{Name: "nan", EveryHours: math.NaN()},
+		{Name: "top-up without km", EveryDays: 30, TopUpKm: 100},
+		{Name: "top-up longer than the job", EveryKm: 300, TopUpKm: 400},
+		{Name: "start without date", EveryKm: 300, StartKm: p(0)},
+		{Name: "start without km", EveryKm: 300, StartOn: d("2026-01-01")},
+		{Name: "start on a part job", EveryKm: 300, PartType: "Chain", StartOn: d("2026-01-01"), StartKm: p(0)},
 	}
 	for _, j := range bad {
 		if j.Validate() == nil {

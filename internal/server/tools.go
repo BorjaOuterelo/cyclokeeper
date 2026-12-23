@@ -10,48 +10,74 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/BorjaOuterelo/cyclokeeper/internal/maintenance"
 	"github.com/BorjaOuterelo/cyclokeeper/internal/store"
 )
 
-const instructions = `Cyclokeeper tracks recurring bike maintenance (chain waxing, wear checks, tubeless sealant, fork service and so on) and the parts on each bike with their km.
+// instructions reach the assistant when it connects. Some clients cut them at
+// maxInstructions, or read only the first 512 characters with care, so the
+// details are in the guides.
+const instructions = `Cyclokeeper tracks recurring bike maintenance (chain waxing, wear checks, tubeless sealant, fork service and so on) and the parts on each bike with their km. It works out what is due: report its answer and do not recalculate it. It has no ride data, so take current distances from the user's own ride source, such as Strava's official connector, or ask the user.
 
-It has no access to ride data. Take current distances from the user's own ride source, such as Strava's official connector, or ask the user.
-- Odometer: the bike's total distance, in km. Convert from metres if needed.
+This is the short version. Before the first task of a kind, call get_guide with its topic:
+- services: logging work, workshop visits, top-ups, jobs never logged.
+- parts: fitting, swapping, sharing, importing or merging parts, and trainers.
+- wet_rides: rain, mud and how they count.
+- wax: waxing, pots, additives, intervals and any advice about them.
+
+Readings:
+- Odometer: the bike's total distance, in km. Convert from metres if needed. For a past date, use the odometer as it was that day.
 - Hours: the moving time of rides on that bike since the date list_due gives. Never estimate it.
 
-To see what is due, call list_due with every odometer you know. If a job comes back as needs_reading, get what "missing" asks for and call list_due again. When reporting, lead with what is due, then soon.
-To log work, get the bike's odometer first and call log_service once per job. For a past date, use the odometer as it was that day.
-Parts:
-- fit_part puts a part on and takes off the one it replaces. Set keep_previous if that one will be used again, as with chains in rotation. To put a shelved part back, give its part_id from list_parts.
-- A job with part_type follows the part of that type now on the bike and counts that part's km. Use it for chain waxing and chain wear. After waxing a chain that is off the bike, log it with its part_id.
-- An indoor trainer is listed as a bike of its own. set_trainer says which bike is used on it. The chain and other parts that work indoors then count the km of both, while tyres, brakes and the bike's own cassette do not. list_jobs shows the trainers. Always give list_due and list_parts the trainer's odometer too, and give trainer_odometer_km when fitting, removing or servicing those parts. Keep their jobs on the bike, not on the trainer.
-- Waxing or cleaning a chain does not make it a new part.
-- To move a parts list in from elsewhere, use fit_part for parts on the bike now and add_past_part for finished ones. The odometer when a current part was fitted is the bike's total km minus the part's km.
-- Translate part types and use the English names. Tyres are "Front Tire" and "Rear Tire".
-Use the exact bike and job names from list_jobs. Ask before creating a bike or job the user did not mention.`
+What is due:
+- Call list_due with every odometer you know. If a job comes back as needs_reading, get what "missing" asks for and call it again.
+- First look at the rides since each chain was last waxed. If one may have been wet or muddy and list_rides does not have it, ask the user once whether the chain got wet, and save the answer with log_ride. If you cannot ask, say so and save nothing.
+- Lead with what is due, then soon, then open advice. If a part is due, say whether a spare is ready. If a waxing job shows wet km, say to dry the chain and wax it again soon.
+
+Logging:
+- Call log_service once per occasion, with the odometer. Save what the user tells you, such as costs, products, measurements or how the chain sounded. Do not ask for all of it.
+- A quick top-up is not the full job: set top_up.
+- For a waxing, give the wax_id of the pot used, from list_waxes. When the wax changes or something is added to it, call save_wax and do not change the job.
+- Fitting a part takes off the one it replaces. Waxing a chain does not make it a new part.
+- For parts used on two bikes, give the odometer of both.
+- If something was entered wrong, undo_last takes back the latest change. For older mistakes use update_service, update_part or correct_use. Say what was undone.
+
+Use the exact bike and job names from list_jobs. Ask before creating a bike or job the user did not mention, or changing an interval.`
 
 // Store is what the tools need from storage.
 type Store interface {
 	AddBike(ctx context.Context, name string) error
-	Bikes(ctx context.Context) ([]string, error)
+	Bikes(ctx context.Context) ([]store.Bike, error)
+	UpdateBike(ctx context.Context, name string, newName *string, retired *bool) error
 	Jobs(ctx context.Context) ([]maintenance.Job, error)
 	SaveJob(ctx context.Context, c store.JobChange) (maintenance.Job, error)
-	LogService(ctx context.Context, v maintenance.Service) (maintenance.Service, maintenance.Job, error)
-	LastServices(ctx context.Context) (map[int64]maintenance.Service, error)
-	History(ctx context.Context, bike, job string, limit int) ([]maintenance.Service, error)
-	DeleteService(ctx context.Context, id int64) (maintenance.Service, error)
+	LogVisit(ctx context.Context, v maintenance.Visit, others maintenance.Odometers) (maintenance.Visit, error)
+	UpdateVisit(ctx context.Context, id int64, c store.VisitChange) (maintenance.Visit, error)
+	DeleteVisit(ctx context.Context, id int64) (maintenance.Visit, error)
+	History(ctx context.Context, f store.VisitFilter) ([]maintenance.Visit, error)
+	JobRecords(ctx context.Context) (map[int64]store.JobRecord, error)
 	Parts(ctx context.Context) ([]maintenance.Part, error)
-	PartServices(ctx context.Context) ([]maintenance.Service, error)
+	PartWork(ctx context.Context) ([]store.PartWork, error)
 	FitPart(ctx context.Context, f store.Fit) (maintenance.Part, *maintenance.Part, error)
-	RemovePart(ctx context.Context, id int64, on time.Time, odometerKm float64, trainerKm *float64, retire bool) (maintenance.Part, error)
+	RemovePart(ctx context.Context, id int64, on time.Time, odometerKm float64, others maintenance.Odometers, retire bool, reason string) (maintenance.Part, error)
+	FitSet(ctx context.Context, set, bike string, on time.Time, odometerKm float64, others maintenance.Odometers) (fitted, removed []maintenance.Part, err error)
+	ImportParts(ctx context.Context, bike string, odometerKm float64, others maintenance.Odometers, list []store.ImportedPart) ([]maintenance.Part, error)
+	UpdateUse(ctx context.Context, partID, useID int64, c store.UseChange) (maintenance.Part, error)
 	AddPastUse(ctx context.Context, u store.PastUse) (maintenance.Part, error)
 	UpdatePart(ctx context.Context, id int64, c store.PartChange) (maintenance.Part, error)
+	MergeParts(ctx context.Context, into int64, others []int64, job string) (maintenance.Part, error)
 	DeletePart(ctx context.Context, id int64) (maintenance.Part, error)
-	Trainers(ctx context.Context) ([]store.Trainer, error)
-	SetTrainer(ctx context.Context, trainer, bike string, on time.Time, trainerKm float64) error
+	Shares(ctx context.Context) ([]store.Share, error)
+	ShareParts(ctx context.Context, bike, with string, types []string, on time.Time, withKm float64) error
+	StopSharing(ctx context.Context, bike, with string, types []string, on time.Time, withKm float64) error
+	SaveRide(ctx context.Context, id int64, r maintenance.Ride) (maintenance.Ride, error)
+	Rides(ctx context.Context, bike string, since *time.Time) ([]maintenance.Ride, error)
+	SaveWax(ctx context.Context, c store.WaxChange) (maintenance.Wax, error)
+	Waxes(ctx context.Context) ([]maintenance.Wax, error)
+	UndoLast(ctx context.Context) (undone store.Change, previous *store.Change, err error)
 	Ping(ctx context.Context) error
 }
 
@@ -61,48 +87,37 @@ type tools struct {
 }
 
 type jobOut struct {
-	Bike       string  `json:"bike"`
-	Job        string  `json:"job"`
-	EveryKm    float64 `json:"every_km,omitempty"`
-	EveryHours float64 `json:"every_hours,omitempty"`
-	EveryDays  int     `json:"every_days,omitempty"`
-	Notes      string  `json:"notes,omitempty"`
-	Paused     bool    `json:"paused,omitempty"`
-	PartType   string  `json:"part_type,omitempty"`
+	Bike       string   `json:"bike"`
+	Job        string   `json:"job"`
+	EveryKm    float64  `json:"every_km,omitempty"`
+	EveryHours float64  `json:"every_hours,omitempty"`
+	EveryDays  int      `json:"every_days,omitempty"`
+	Notes      string   `json:"notes,omitempty"`
+	Paused     bool     `json:"paused,omitempty"`
+	PartType   string   `json:"part_type,omitempty"`
+	TopUpKm    float64  `json:"top_up_km,omitempty"`
+	WetFactor  float64  `json:"wet_factor,omitempty" jsonschema:"how many km each wet km counts for"`
+	StartDate  string   `json:"start_date,omitempty"`
+	StartKm    *float64 `json:"start_km,omitempty"`
 }
 
 func toJobOut(j maintenance.Job) jobOut {
-	return jobOut{j.Bike, j.Name, j.EveryKm, j.EveryHours, j.EveryDays, j.Notes, j.Paused, j.PartType}
-}
-
-type serviceOut struct {
-	ID         int64    `json:"id"`
-	Bike       string   `json:"bike"`
-	Job        string   `json:"job"`
-	Date       string   `json:"date"`
-	OdometerKm *float64 `json:"odometer_km,omitempty"`
-	Cost       *float64 `json:"cost,omitempty"`
-	Note       string   `json:"note,omitempty"`
-	Part       string   `json:"part,omitempty"`
-	PartID     *int64   `json:"part_id,omitempty"`
-	PartKm     *float64 `json:"part_km,omitempty"`
-}
-
-func toServiceOut(v maintenance.Service) serviceOut {
-	return serviceOut{v.ID, v.Bike, v.Job, v.DoneOn.Format(maintenance.DateLayout), v.OdometerKm, v.Cost, v.Note, v.Part, v.PartID, v.PartKm}
+	return jobOut{j.Bike, j.Name, j.EveryKm, j.EveryHours, j.EveryDays, j.Notes, j.Paused, j.PartType, j.TopUpKm, j.WetFactor, dateString(j.StartOn), j.StartKm}
 }
 
 type empty struct{}
 
-type trainerOut struct {
-	Trainer string `json:"trainer"`
-	Bike    string `json:"bike" jsonschema:"the bike used on it"`
+type sharedOut struct {
+	Bike  string   `json:"bike" jsonschema:"the bike the parts belong to"`
+	With  string   `json:"with" jsonschema:"the bike that also uses them"`
+	Types []string `json:"types"`
 }
 
 type listJobsOut struct {
-	Bikes    []string     `json:"bikes"`
-	Trainers []trainerOut `json:"trainers,omitempty"`
-	Jobs     []jobOut     `json:"jobs"`
+	Bikes        []string    `json:"bikes"`
+	RetiredBikes []string    `json:"retired_bikes,omitempty"`
+	Shared       []sharedOut `json:"shared,omitempty"`
+	Jobs         []jobOut    `json:"jobs"`
 }
 
 func (t *tools) listJobs(ctx context.Context, _ *mcp.CallToolRequest, _ empty) (*mcp.CallToolResult, listJobsOut, error) {
@@ -115,16 +130,28 @@ func (t *tools) listJobs(ctx context.Context, _ *mcp.CallToolRequest, _ empty) (
 	if err != nil {
 		return nil, out, err
 	}
-	trainers, err := t.store.Trainers(ctx)
+	shares, err := t.store.Shares(ctx)
 	if err != nil {
 		return nil, out, err
 	}
-	out.Bikes = append(out.Bikes, bikes...)
-	for _, l := range trainers {
-		out.Trainers = append(out.Trainers, trainerOut(l))
+	for _, b := range bikes {
+		if b.Retired {
+			out.RetiredBikes = append(out.RetiredBikes, b.Name)
+		} else {
+			out.Bikes = append(out.Bikes, b.Name)
+		}
+	}
+	for _, sh := range shares { // sorted by bike, then with
+		if n := len(out.Shared); n == 0 || out.Shared[n-1].Bike != sh.Bike || out.Shared[n-1].With != sh.With {
+			out.Shared = append(out.Shared, sharedOut{Bike: sh.Bike, With: sh.With})
+		}
+		last := &out.Shared[len(out.Shared)-1]
+		last.Types = append(last.Types, sh.PartType)
 	}
 	for _, j := range jobs {
-		out.Jobs = append(out.Jobs, toJobOut(j))
+		if !slices.Contains(out.RetiredBikes, j.Bike) {
+			out.Jobs = append(out.Jobs, toJobOut(j))
+		}
 	}
 	return nil, out, nil
 }
@@ -146,19 +173,28 @@ type listDueIn struct {
 }
 
 type dueOut struct {
-	Bike     string   `json:"bike"`
+	Bike     string   `json:"bike" jsonschema:"empty for the wax in a pot, which serves any bike"`
 	Job      string   `json:"job"`
-	Part     string   `json:"part,omitempty"`
+	Part     string   `json:"part,omitempty" jsonschema:"the part, or the pot of wax"`
 	Status   string   `json:"status" jsonschema:"due, soon, needs_reading, never_logged or ok"`
 	Usage    []string `json:"usage,omitempty"`
-	LastDone string   `json:"last_done,omitempty"`
+	LastDone string   `json:"last_done,omitempty" jsonschema:"for a job never logged, where it counts from"`
 	Missing  []string `json:"missing,omitempty"`
 	Notes    string   `json:"notes,omitempty"`
+	Spares   []string `json:"spares,omitempty" jsonschema:"parts on the shelf that could go on instead, and whether they are ready"`
+}
+
+type adviceOut struct {
+	ServiceID int64  `json:"service_id" jsonschema:"when it is dealt with, call update_service with this id and advice_done"`
+	Bike      string `json:"bike"`
+	Date      string `json:"date"`
+	Advice    string `json:"advice"`
 }
 
 type listDueOut struct {
-	Today string   `json:"today"`
-	Jobs  []dueOut `json:"jobs"`
+	Today  string      `json:"today"`
+	Jobs   []dueOut    `json:"jobs"`
+	Advice []adviceOut `json:"advice,omitempty" jsonschema:"advice from past services, still open"`
 }
 
 func (t *tools) listDue(ctx context.Context, _ *mcp.CallToolRequest, in listDueIn) (*mcp.CallToolResult, listDueOut, error) {
@@ -172,7 +208,7 @@ func (t *tools) listDue(ctx context.Context, _ *mcp.CallToolRequest, in listDueI
 	if err != nil {
 		return nil, out, err
 	}
-	last, err := t.store.LastServices(ctx)
+	records, err := t.store.JobRecords(ctx)
 	if err != nil {
 		return nil, out, err
 	}
@@ -181,9 +217,25 @@ func (t *tools) listDue(ctx context.Context, _ *mcp.CallToolRequest, in listDueI
 	if err != nil {
 		return nil, out, err
 	}
-	partLast, err := t.lastPartServices(ctx)
+	partRecords, err := t.partRecords(ctx)
 	if err != nil {
 		return nil, out, err
+	}
+	rides, err := t.store.Rides(ctx, "", nil)
+	if err != nil {
+		return nil, out, err
+	}
+	advice, err := t.store.History(ctx, store.VisitFilter{OpenAdvice: true})
+	if err != nil {
+		return nil, out, err
+	}
+	waxes, err := t.store.Waxes(ctx)
+	if err != nil {
+		return nil, out, err
+	}
+	retired := map[string]bool{}
+	for _, b := range bikes {
+		retired[b.Name] = b.Retired
 	}
 
 	// A misspelt name must fail loudly, or a due job would go unnoticed.
@@ -203,11 +255,11 @@ func (t *tools) listDue(ctx context.Context, _ *mcp.CallToolRequest, in listDueI
 	}
 
 	for _, j := range jobs {
-		if j.Paused {
+		if j.Paused || retired[j.Bike] {
 			continue
 		}
 		if j.PartType != "" {
-			out.Jobs = append(out.Jobs, partJobDue(j, parts, partLast, odometers, today))
+			out.Jobs = append(out.Jobs, partJobDue(j, parts, partRecords, rides, odometers, today))
 			continue
 		}
 		reading := maintenance.Reading{OdometerKm: odometers.Get(j.Bike)}
@@ -215,16 +267,29 @@ func (t *tools) listDue(ctx context.Context, _ *mcp.CallToolRequest, in listDueI
 			reading.Hours = &h
 		}
 		d := dueOut{Bike: j.Bike, Job: j.Name, Notes: j.Notes}
-		var lastDone *maintenance.Service
-		if v, ok := last[j.ID]; ok {
-			lastDone = &v
-			d.LastDone = v.DoneOn.Format(maintenance.DateLayout)
+		rec := records[j.ID]
+		since := j.StartOn
+		if rec.Last != nil {
+			since = &rec.Last.DoneOn
 		}
-		r := maintenance.Evaluate(j, lastDone, reading, today)
+		reading.WetKm = maintenance.WetKm(rides, j.Bike, since, nil)
+		if rec.TopUp != nil {
+			reading.TopUpKm, reading.TopUpWetKm = rec.TopUp.OdometerKm, maintenance.WetKm(rides, j.Bike, since, &rec.TopUp.DoneOn)
+		}
+		if rec.Last != nil {
+			d.LastDone = rec.Last.DoneOn.Format(maintenance.DateLayout)
+		} else if j.StartOn != nil {
+			d.LastDone = "never, counted from " + dateString(j.StartOn)
+		}
+		r := maintenance.Evaluate(j, rec.Last, reading, today)
 		d.Status, d.Usage, d.Missing = string(r.Status), r.Usage, r.Missing
 		out.Jobs = append(out.Jobs, d)
 	}
-	out.Jobs = append(out.Jobs, replacementsDue(parts, odometers, today)...)
+	out.Jobs = append(out.Jobs, replacementsDue(parts, retired, odometers, today)...)
+	out.Jobs = append(out.Jobs, waxChangesDue(waxes)...)
+	for _, v := range advice {
+		out.Advice = append(out.Advice, adviceOut{v.ID, v.Bike, v.DoneOn.Format(maintenance.DateLayout), v.Advice})
+	}
 	slices.SortStableFunc(out.Jobs, func(a, b dueOut) int {
 		return cmp.Compare(maintenance.Status(a.Status).Rank(), maintenance.Status(b.Status).Rank())
 	})
@@ -253,36 +318,13 @@ func (t *tools) dateOrToday(s string) (time.Time, error) {
 	return d, nil
 }
 
-type logServiceIn struct {
-	Bike       string   `json:"bike" jsonschema:"bike name from list_jobs"`
-	Job        string   `json:"job" jsonschema:"job name from list_jobs"`
-	Date       string   `json:"date,omitempty" jsonschema:"day it was done, YYYY-MM-DD; today if omitted"`
-	OdometerKm *float64 `json:"odometer_km,omitempty" jsonschema:"total km on the bike when it was done; required for jobs counted in km"`
-	TrainerKm  *float64 `json:"trainer_odometer_km,omitempty" jsonschema:"total km on the bike's trainer at that moment; required if list_jobs shows a trainer for the bike and the part works on it"`
-	PartID     *int64   `json:"part_id,omitempty" jsonschema:"only for jobs that follow a part: which part, if not the one now on the bike"`
-	PartKm     *float64 `json:"part_km,omitempty" jsonschema:"only for jobs that follow a part: that part's total km when it was done, if the odometer cannot tell"`
-	Cost       *float64 `json:"cost,omitempty" jsonschema:"what it cost, if the user said"`
-	Note       string   `json:"note,omitempty" jsonschema:"details such as a measurement (chain at 0.3%), product or workshop"`
-}
-
-type logServiceOut struct {
-	Logged serviceOut `json:"logged"`
-	Job    jobOut     `json:"job"`
-}
-
-func (t *tools) logService(ctx context.Context, _ *mcp.CallToolRequest, in logServiceIn) (*mcp.CallToolResult, logServiceOut, error) {
-	doneOn, err := t.dateOrToday(in.Date)
-	if err != nil {
-		return nil, logServiceOut{}, err
+// optionalDate reads a date that may be left out.
+func (t *tools) optionalDate(s string) (*time.Time, error) {
+	if s == "" {
+		return nil, nil
 	}
-	v, job, err := t.store.LogService(ctx, maintenance.Service{
-		Bike: in.Bike, Job: in.Job, DoneOn: doneOn, OdometerKm: in.OdometerKm, Cost: in.Cost, Note: in.Note,
-		PartID: in.PartID, PartKm: in.PartKm, TrainerKm: in.TrainerKm,
-	})
-	if err != nil {
-		return nil, logServiceOut{}, err
-	}
-	return nil, logServiceOut{Logged: toServiceOut(v), Job: toJobOut(job)}, nil
+	d, err := t.dateOrToday(s)
+	return &d, err
 }
 
 type addBikeIn struct {
@@ -291,6 +333,19 @@ type addBikeIn struct {
 
 func (t *tools) addBike(ctx context.Context, _ *mcp.CallToolRequest, in addBikeIn) (*mcp.CallToolResult, listJobsOut, error) {
 	if err := t.store.AddBike(ctx, in.Name); err != nil {
+		return nil, listJobsOut{}, err
+	}
+	return t.listJobs(ctx, nil, empty{})
+}
+
+type updateBikeIn struct {
+	Bike    string  `json:"bike" jsonschema:"bike name from list_jobs"`
+	NewName *string `json:"new_name,omitempty"`
+	Retired *bool   `json:"retired,omitempty" jsonschema:"true stops its reminders and keeps its history; false brings it back"`
+}
+
+func (t *tools) updateBike(ctx context.Context, _ *mcp.CallToolRequest, in updateBikeIn) (*mcp.CallToolResult, listJobsOut, error) {
+	if err := t.store.UpdateBike(ctx, in.Bike, in.NewName, in.Retired); err != nil {
 		return nil, listJobsOut{}, err
 	}
 	return t.listJobs(ctx, nil, empty{})
@@ -305,52 +360,68 @@ type saveJobIn struct {
 	Notes      *string  `json:"notes,omitempty" jsonschema:"how to do it: products, pressures, limits"`
 	Paused     *bool    `json:"paused,omitempty" jsonschema:"true stops reminders and keeps the history"`
 	PartType   *string  `json:"part_type,omitempty" jsonschema:"make the job follow the part of this type on the bike, such as Chain, and count its km; empty string stops that"`
+	TopUpKm    *float64 `json:"top_up_km,omitempty" jsonschema:"how many km a quick top-up is good for, such as wax from a bottle; 0 removes it"`
+	WetFactor  *float64 `json:"wet_factor,omitempty" jsonschema:"count each km ridden wet as this many, such as 3 for waxing or 2 for brake pads; 0 removes it"`
+	StartDate  string   `json:"start_date,omitempty" jsonschema:"YYYY-MM-DD; if nobody knows when it was last done, count from this day, such as when the bike was new"`
+	StartKm    *float64 `json:"start_km,omitempty" jsonschema:"total km on the bike on start_date; needed if the job counts km"`
+	NewName    *string  `json:"new_name,omitempty" jsonschema:"rename the job"`
 }
 
 func (t *tools) saveJob(ctx context.Context, _ *mcp.CallToolRequest, in saveJobIn) (*mcp.CallToolResult, jobOut, error) {
+	start, err := t.optionalDate(in.StartDate)
+	if err != nil {
+		return nil, jobOut{}, err
+	}
 	j, err := t.store.SaveJob(ctx, store.JobChange{
 		Bike: in.Bike, Name: in.Job, EveryKm: in.EveryKm, EveryHours: in.EveryHours,
 		EveryDays: in.EveryDays, Notes: in.Notes, Paused: in.Paused, PartType: in.PartType,
+		TopUpKm: in.TopUpKm, WetFactor: in.WetFactor, StartOn: start, StartKm: in.StartKm, NewName: in.NewName,
 	})
 	return nil, toJobOut(j), err
 }
 
-type historyIn struct {
-	Bike  string `json:"bike,omitempty" jsonschema:"only this bike"`
-	Job   string `json:"job,omitempty" jsonschema:"only this job"`
-	Limit int    `json:"limit,omitempty" jsonschema:"how many to return, newest first; 50 if omitted, 500 at most"`
+type undoOut struct {
+	Undone string `json:"undone"`
+	MadeAt string `json:"made_at" jsonschema:"when that change was made, in UTC"`
+	Next   string `json:"next,omitempty" jsonschema:"what another undo_last would take back"`
 }
 
-type historyOut struct {
-	Services []serviceOut `json:"services"`
-}
-
-func (t *tools) history(ctx context.Context, _ *mcp.CallToolRequest, in historyIn) (*mcp.CallToolResult, historyOut, error) {
-	out := historyOut{Services: []serviceOut{}}
-	if in.Limit <= 0 {
-		in.Limit = 50
-	}
-	list, err := t.store.History(ctx, in.Bike, in.Job, min(in.Limit, 500))
-	for _, v := range list {
-		out.Services = append(out.Services, toServiceOut(v))
-	}
-	return nil, out, err
-}
-
-type deleteServiceIn struct {
-	ID int64 `json:"id" jsonschema:"service id from get_history or log_service"`
-}
-
-type deleteServiceOut struct {
-	Deleted serviceOut `json:"deleted"`
-}
-
-func (t *tools) deleteService(ctx context.Context, _ *mcp.CallToolRequest, in deleteServiceIn) (*mcp.CallToolResult, deleteServiceOut, error) {
-	v, err := t.store.DeleteService(ctx, in.ID)
+func (t *tools) undoLast(ctx context.Context, _ *mcp.CallToolRequest, _ empty) (*mcp.CallToolResult, undoOut, error) {
+	undone, previous, err := t.store.UndoLast(ctx)
 	if err != nil {
-		return nil, deleteServiceOut{}, err
+		return nil, undoOut{}, err
 	}
-	return nil, deleteServiceOut{Deleted: toServiceOut(v)}, nil
+	out := undoOut{Undone: undone.What, MadeAt: undone.MadeAt}
+	if previous != nil {
+		out.Next = previous.What
+	}
+	return nil, out, nil
+}
+
+// addTool registers a tool whose answers may gain fields. Clients keep an old
+// copy of the output schema, and by default it would make them refuse an answer
+// with a field added since.
+func addTool[In, Out any](s *mcp.Server, t *mcp.Tool, h mcp.ToolHandlerFor[In, Out]) {
+	schema, err := jsonschema.For[Out](nil)
+	if err != nil {
+		panic(fmt.Sprintf("output schema of %s: %v", t.Name, err)) // a mistake in the types, caught by any test
+	}
+	allowNewFields(schema)
+	t.OutputSchema = schema
+	mcp.AddTool(s, t, h)
+}
+
+func allowNewFields(s *jsonschema.Schema) {
+	if s == nil {
+		return
+	}
+	if s.Properties != nil {
+		s.AdditionalProperties = nil
+	}
+	for _, p := range s.Properties {
+		allowNewFields(p)
+	}
+	allowNewFields(s.Items)
 }
 
 func (t *tools) register(s *mcp.Server) {
@@ -358,33 +429,58 @@ func (t *tools) register(s *mcp.Server) {
 	read := &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: &no}
 	add := &mcp.ToolAnnotations{DestructiveHint: &no, OpenWorldHint: &no}
 	edit := &mcp.ToolAnnotations{IdempotentHint: true, OpenWorldHint: &no}
+	change := &mcp.ToolAnnotations{OpenWorldHint: &no}
 
-	mcp.AddTool(s, &mcp.Tool{Name: "list_due", Annotations: read,
-		Description: "Work out which maintenance jobs are due, given current odometers. Most urgent first. Readings are used for this answer only and are not stored."}, t.listDue)
-	mcp.AddTool(s, &mcp.Tool{Name: "list_jobs", Annotations: read,
-		Description: "List bikes and their recurring jobs with intervals, paused ones included."}, t.listJobs)
-	mcp.AddTool(s, &mcp.Tool{Name: "log_service", Annotations: add,
-		Description: "Record that a job was done, which restarts its interval."}, t.logService)
-	mcp.AddTool(s, &mcp.Tool{Name: "get_history", Annotations: read,
-		Description: "List past services, newest first, with odometer, cost and notes."}, t.history)
-	mcp.AddTool(s, &mcp.Tool{Name: "add_bike", Annotations: add,
+	addTool(s, &mcp.Tool{Name: "list_due", Annotations: read,
+		Description: "Work out which maintenance jobs are due, given current odometers. Most urgent first. Also says which spare parts are ready and what advice is still open. Readings are used for this answer only and are not stored."}, t.listDue)
+	addTool(s, &mcp.Tool{Name: "get_guide", Annotations: read,
+		Description: "Read how to handle one topic: services, parts, wet_rides or wax. Call it before the first task of that kind, and before giving advice on it."}, getGuide)
+	addTool(s, &mcp.Tool{Name: "list_jobs", Annotations: read,
+		Description: "List bikes, the parts they share, and their recurring jobs with intervals, paused ones included."}, t.listJobs)
+	addTool(s, &mcp.Tool{Name: "log_service", Annotations: add,
+		Description: "Record work done on a bike, at home or in a workshop. Doing a job restarts its interval, unless it was only a top-up."}, t.logService)
+	addTool(s, &mcp.Tool{Name: "get_history", Annotations: read,
+		Description: "List past services, newest first, with work, measurements, costs and notes."}, t.history)
+	addTool(s, &mcp.Tool{Name: "update_service", Annotations: edit,
+		Description: "Correct a past service, or mark its advice as done. Omitted fields keep their value."}, t.updateService)
+	addTool(s, &mcp.Tool{Name: "delete_service", Annotations: edit,
+		Description: "Delete one service logged by mistake, with all its work."}, t.deleteService)
+	addTool(s, &mcp.Tool{Name: "add_bike", Annotations: add,
 		Description: "Add a bike. Adding one that exists changes nothing."}, t.addBike)
-	mcp.AddTool(s, &mcp.Tool{Name: "save_job", Annotations: edit,
+	addTool(s, &mcp.Tool{Name: "update_bike", Annotations: edit,
+		Description: "Rename a bike, retire it, or bring it back."}, t.updateBike)
+	addTool(s, &mcp.Tool{Name: "save_job", Annotations: edit,
 		Description: "Create a recurring job or change an existing one by the same name. Omitted fields keep their value. With several intervals, whichever runs out first makes it due."}, t.saveJob)
-	mcp.AddTool(s, &mcp.Tool{Name: "delete_service", Annotations: edit,
-		Description: "Permanently delete one service logged by mistake."}, t.deleteService)
-	mcp.AddTool(s, &mcp.Tool{Name: "list_parts", Annotations: read,
-		Description: "List the parts on each bike and on the shelf, with total km and services done on each. Include retired parts to see how long past ones lasted."}, t.listParts)
-	mcp.AddTool(s, &mcp.Tool{Name: "fit_part", Annotations: edit,
-		Description: "Put a new or shelved part on a bike. Any part of the same type already there comes off, with its km worked out."}, t.fitPart)
-	mcp.AddTool(s, &mcp.Tool{Name: "remove_part", Annotations: edit,
+	addTool(s, &mcp.Tool{Name: "list_parts", Annotations: read,
+		Description: "List the parts on each bike and on the shelf, with total km, services done on each and how many km each service lasted. Include retired parts to see how long past ones lasted and why they came off."}, t.listParts)
+	addTool(s, &mcp.Tool{Name: "fit_part", Annotations: change,
+		Description: "Put a new, shelved or moved part on a bike. Any part of the same type already there comes off, with its km worked out."}, t.fitPart)
+	addTool(s, &mcp.Tool{Name: "fit_set", Annotations: edit,
+		Description: "Swap in a whole set of parts, such as the winter wheels with their tyres and cassette. What they replace goes to the shelf."}, t.fitSet)
+	addTool(s, &mcp.Tool{Name: "remove_part", Annotations: edit,
 		Description: "Take a part off its bike without fitting another."}, t.removePart)
-	mcp.AddTool(s, &mcp.Tool{Name: "add_past_part", Annotations: add,
-		Description: "Record a finished stretch of a part on a bike, for bringing in history. Give part_id to add it to a part already listed."}, t.addPastPart)
-	mcp.AddTool(s, &mcp.Tool{Name: "update_part", Annotations: edit,
-		Description: "Change a part's name, brand, model, notes, weight or replacement reminder, or retire a shelved part. Omitted fields keep their value."}, t.updatePart)
-	mcp.AddTool(s, &mcp.Tool{Name: "set_trainer", Annotations: edit,
-		Description: "Say which bike is used on an indoor trainer, so that its chain and other working parts also count the trainer's km. Omit bike when the trainer is no longer used."}, t.setTrainer)
-	mcp.AddTool(s, &mcp.Tool{Name: "delete_part", Annotations: edit,
-		Description: "Permanently delete a part entered by mistake, with its history and the services logged on it. To stop using a part, retire it instead."}, t.deletePart)
+	addTool(s, &mcp.Tool{Name: "import_parts", Annotations: add,
+		Description: "Bring in a whole parts list for one bike, current and past parts together. If one line is wrong, nothing is imported."}, t.importParts)
+	addTool(s, &mcp.Tool{Name: "add_past_part", Annotations: add,
+		Description: "Record one finished stretch of a part on a bike. Give part_id to add it to a part already listed."}, t.addPastPart)
+	addTool(s, &mcp.Tool{Name: "update_part", Annotations: edit,
+		Description: "Change a part's name, brand, model, notes, weight, price, seller, set or replacement reminder, or retire a shelved part. Omitted fields keep their value."}, t.updatePart)
+	addTool(s, &mcp.Tool{Name: "correct_use", Annotations: edit,
+		Description: "Correct the dates, km or reason of one stretch of a part on a bike."}, t.correctUse)
+	addTool(s, &mcp.Tool{Name: "merge_parts", Annotations: change,
+		Description: "Join entries that are really one part, such as a chain entered as new at every waxing. Their km, dates and services add up on the part that stays."}, t.mergeParts)
+	addTool(s, &mcp.Tool{Name: "delete_part", Annotations: edit,
+		Description: "Delete a part entered by mistake, with its history and the services logged on it. To stop using a part, retire it instead."}, t.deletePart)
+	addTool(s, &mcp.Tool{Name: "share_parts", Annotations: edit,
+		Description: "Say that types of part on one bike are also used on another, such as an indoor trainer or a second bike with the same pedals, so they count the km of both. New parts of those types are shared too. Set stop to end it."}, t.shareParts)
+	addTool(s, &mcp.Tool{Name: "log_ride", Annotations: edit,
+		Description: "Save whether a ride was wet or muddy, with its weather and the user's note. Wet km count extra for jobs with a wet_factor; real km stay as they are. Logging the same ride again corrects it."}, t.logRide)
+	addTool(s, &mcp.Tool{Name: "list_rides", Annotations: read,
+		Description: "List the rides whose conditions were saved, wet or not, newest first. It is not a list of all rides."}, t.listRides)
+	addTool(s, &mcp.Tool{Name: "save_wax", Annotations: change,
+		Description: "Record fresh wax in a pot, or change a filling: its product, additives such as chips, and when to change it."}, t.saveWax)
+	addTool(s, &mcp.Tool{Name: "list_waxes", Annotations: read,
+		Description: "List the wax in each pot, with additives, how much it has been used, whether to change it, and how far each waxing lasted. Past fillings are included, to compare waxes."}, t.listWaxes)
+	addTool(s, &mcp.Tool{Name: "undo_last", Annotations: change,
+		Description: "Take back the latest change to the log, whatever it was. Each call goes one change further back, up to 100."}, t.undoLast)
 }

@@ -15,7 +15,7 @@ CYCLOKEEPER_KEY=$(openssl rand -hex 32) go run ./cmd/cyclokeeper
 
 - `internal/maintenance`: the rules for what is due and how km add up. No I/O. Put logic here first.
 - `internal/store`: SQLite. Enforces what may be saved.
-- `internal/server`: MCP tools and the key check. Thin. The `instructions` text in `tools.go` and the `jsonschema` tags are what the assistant reads, so treat them as part of the interface.
+- `internal/server`: MCP tools and the key check. Thin. The `instructions` text in `tools.go`, the guides in `guides/` and the `jsonschema` tags are what the assistant reads, so treat them as part of the interface. Instructions must stay short: details go in a guide.
 - `cmd/cyclokeeper`: settings and startup.
 
 ## Rules
@@ -25,6 +25,8 @@ CYCLOKEEPER_KEY=$(openssl rand -hex 32) go run ./cmd/cyclokeeper
 - **The code decides what is due**, not the model. Return a status, not raw numbers to interpret.
 - **Fail loudly on unknown names.** A silent skip hides a due job.
 - **Never edit a released migration.** Append one to `migrations` in `internal/store/store.go`, with an upgrade test.
+- **A new table with the rider's data goes in `undoable`** in `internal/store/undo.go`, and needs an integer `id`.
+- **Register tools with `addTool`**, not `mcp.AddTool`, so that answers can gain fields later.
 - **Never log the access key** or accept it in a URL.
 - No cgo: the image is a static binary with no shell.
 - Tests, docs and examples use made-up bikes, distances and hosts.

@@ -1,0 +1,374 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/BorjaOuterelo/cyclokeeper/internal/maintenance"
+)
+
+// LogVisit records work done on a bike. others are the odometers, at that
+// moment, of bikes that share its parts.
+func (s *Store) LogVisit(ctx context.Context, v maintenance.Visit, others maintenance.Odometers) (out maintenance.Visit, err error) {
+	if err := v.Check(); err != nil {
+		return out, err
+	}
+	err = s.inTx(ctx, "log service on "+v.Bike, func(tx *sql.Tx) (err error) {
+		out, err = addVisit(ctx, tx, v, others)
+		return err
+	})
+	return out, err
+}
+
+func addVisit(ctx context.Context, tx *sql.Tx, v maintenance.Visit, others maintenance.Odometers) (out maintenance.Visit, err error) {
+	bikeID, bike, err := findBike(ctx, tx, v.Bike)
+	if err != nil {
+		return out, err
+	}
+	v.Bike = bike
+	if err := tx.QueryRowContext(ctx, `INSERT INTO visits (bike_id, done_on, odometer_km, done_by, cost, labour_cost, parts_cost, note, advice)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+		bikeID, v.DoneOn.Format(maintenance.DateLayout), v.OdometerKm, v.DoneBy, v.Cost, v.LabourCost, v.PartsCost, v.Note, v.Advice).Scan(&v.ID); err != nil {
+		return out, err
+	}
+	if err := saveWork(ctx, tx, v, others); err != nil {
+		return out, err
+	}
+	if err := checkWaxDates(ctx, tx); err != nil {
+		return out, err
+	}
+	return oneVisit(ctx, tx, v.ID)
+}
+
+// VisitChange edits a visit. Nil fields keep their value, and Work replaces the
+// whole list.
+type VisitChange struct {
+	DoneOn                      *time.Time
+	OdometerKm                  *float64
+	Cost, LabourCost, PartsCost *float64
+	DoneBy, Note, Advice        *string
+	AdviceDone                  *bool
+	Work                        []maintenance.Work
+	Others                      maintenance.Odometers
+}
+
+// UpdateVisit corrects a visit.
+func (s *Store) UpdateVisit(ctx context.Context, id int64, c VisitChange) (out maintenance.Visit, err error) {
+	err = s.inTx(ctx, fmt.Sprintf("update service %d", id), func(tx *sql.Tx) error {
+		v, err := oneVisit(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		onPart := slices.ContainsFunc(v.Work, func(w maintenance.Work) bool { return w.PartID != nil })
+		if c.OdometerKm != nil && c.Work == nil && onPart {
+			return errors.New("the km of the part depend on the odometer, so give the work again too")
+		}
+		if c.LabourCost != nil || c.PartsCost != nil {
+			v.Cost = nil // added up again
+		}
+		set(&v.DoneOn, c.DoneOn)
+		set(&v.DoneBy, c.DoneBy)
+		set(&v.Note, c.Note)
+		set(&v.Advice, c.Advice)
+		set(&v.AdviceDone, c.AdviceDone)
+		for dst, n := range map[**float64]*float64{&v.OdometerKm: c.OdometerKm, &v.Cost: c.Cost, &v.LabourCost: c.LabourCost, &v.PartsCost: c.PartsCost} {
+			if n != nil {
+				*dst = n
+			}
+		}
+		if c.Work != nil {
+			// The wax may have changed since, so the same wax keeps its factor.
+			for i, w := range c.Work {
+				for _, old := range v.Work {
+					if w.WaxID != nil && old.WaxID != nil && *w.WaxID == *old.WaxID {
+						c.Work[i].WaxFactor = old.WaxFactor
+					}
+				}
+			}
+			v.Work = c.Work
+		}
+		if err := v.Check(); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE visits SET done_on = ?, odometer_km = ?, done_by = ?, cost = ?, labour_cost = ?, parts_cost = ?,
+			note = ?, advice = ?, advice_done = ? WHERE id = ?`, v.DoneOn.Format(maintenance.DateLayout), v.OdometerKm, v.DoneBy,
+			v.Cost, v.LabourCost, v.PartsCost, v.Note, v.Advice, v.AdviceDone, id); err != nil {
+			return err
+		}
+		if c.Work != nil {
+			if _, err := tx.ExecContext(ctx, "DELETE FROM work WHERE visit_id = ?", id); err != nil {
+				return err
+			}
+			if err := saveWork(ctx, tx, v, c.Others); err != nil {
+				return err
+			}
+		}
+		if err := checkWaxDates(ctx, tx); err != nil {
+			return err
+		}
+		out, err = oneVisit(ctx, tx, id)
+		return err
+	})
+	return out, err
+}
+
+// DeleteVisit removes a visit and returns what it was.
+func (s *Store) DeleteVisit(ctx context.Context, id int64) (gone maintenance.Visit, err error) {
+	err = s.inTx(ctx, fmt.Sprintf("delete service %d", id), func(tx *sql.Tx) error {
+		if gone, err = oneVisit(ctx, tx, id); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, "DELETE FROM visits WHERE id = ?", id)
+		return err
+	})
+	return gone, err
+}
+
+func saveWork(ctx context.Context, tx *sql.Tx, v maintenance.Visit, others maintenance.Odometers) error {
+	for _, w := range v.Work {
+		var jobID any
+		var job maintenance.Job
+		if w.Job != "" {
+			var err error
+			if job, err = findJob(ctx, tx, v.Bike, w.Job); err != nil {
+				return err
+			}
+			jobID = job.ID
+			if w.TopUp && job.TopUpKm == 0 {
+				return fmt.Errorf("%q has no top_up_km; save on the job how many km a top-up is good for first", job.Name)
+			}
+		}
+		switch {
+		case job.PartType != "" || w.PartID != nil:
+			if w.Job != "" && job.PartType == "" {
+				return fmt.Errorf("%q does not follow a part; set its part_type first", job.Name)
+			}
+			if err := attachPart(ctx, tx, job.PartType, v, &w, others); err != nil {
+				return err
+			}
+		case w.PartKm != nil:
+			return errors.New("part_km needs a part_id")
+		case job.EveryKm > 0 && v.OdometerKm == nil:
+			return fmt.Errorf("%q counts km, so the odometer of %s when it was done is required", job.Name, v.Bike)
+		}
+		if err := resolveWax(ctx, tx, &w); err != nil {
+			return err
+		}
+		if w.Measurements == nil {
+			w.Measurements = []maintenance.Measurement{}
+		}
+		measurements, err := json.Marshal(w.Measurements)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO work (visit_id, job_id, title, top_up, products, note, measurements, part_id, part_km, wax_id, wax_factor)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, v.ID, jobID, strings.TrimSpace(w.Title), w.TopUp, w.Products, w.Note,
+			string(measurements), w.PartID, w.PartKm, w.WaxID, w.WaxFactor); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// attachPart works out which part the work was done on, and its km then.
+func attachPart(ctx context.Context, tx *sql.Tx, partType string, v maintenance.Visit, w *maintenance.Work, others maintenance.Odometers) error {
+	var p *maintenance.Part
+	var err error
+	if w.PartID != nil {
+		if p, err = onePart(ctx, tx, *w.PartID); err != nil {
+			return err
+		}
+		if partType != "" && p.Type != partType {
+			return fmt.Errorf("%s is not a %s", p.Label(), strings.ToLower(partType))
+		}
+	} else if p, err = fittedPart(ctx, tx, v.Bike, partType); err != nil {
+		return err
+	} else if p == nil {
+		return fmt.Errorf("no %s is fitted to %s; use fit_part first or give part_id", strings.ToLower(partType), v.Bike)
+	}
+	w.PartID = &p.ID
+	if w.PartKm != nil {
+		if !(*w.PartKm >= 0) {
+			return errors.New("part_km cannot be negative")
+		}
+		return nil
+	}
+
+	// The part's km can be worked out only for its latest stretch.
+	u, fitted := p.Fitted()
+	since := u.FittedOn
+	if !fitted {
+		for _, past := range p.Uses {
+			if past.RemovedOn != nil && (since == nil || past.RemovedOn.After(*since)) {
+				since = past.RemovedOn
+			}
+		}
+	}
+	if since != nil && v.DoneOn.Before(*since) {
+		return fmt.Errorf("%s has been used since then, so give part_km: its total km on that day", p.Label())
+	}
+	km, err := p.Km(withBike(others, v.Bike, v.OdometerKm))
+	if err != nil {
+		return fmt.Errorf("cannot work out the km of %s; give odometer_km, and other_odometers for other bikes: %w", p.Label(), err)
+	}
+	w.PartKm = &km
+	return nil
+}
+
+// withBike adds the reading of one bike, if known, to a copy of the others.
+func withBike(others maintenance.Odometers, bike string, km *float64) maintenance.Odometers {
+	all := maintenance.Odometers{}
+	for b, v := range others {
+		all[b] = v
+	}
+	if km != nil {
+		all.Set(bike, *km)
+	}
+	return all
+}
+
+// JobRecord is what a job needs to know about its past.
+type JobRecord struct {
+	Last  *maintenance.Service // nil if only topped up
+	TopUp *maintenance.Service
+}
+
+// JobRecords returns the latest service and top-up of each job, by job ID.
+func (s *Store) JobRecords(ctx context.Context) (map[int64]JobRecord, error) {
+	type row struct {
+		jobID int64
+		topUp bool
+		maintenance.Service
+	}
+	rows, err := collect(ctx, s.db, func(r *sql.Rows) (x row, err error) {
+		var doneOn string
+		if err = r.Scan(&x.jobID, &x.topUp, &doneOn, &x.OdometerKm, &x.Lasts); err != nil {
+			return
+		}
+		x.DoneOn, err = time.Parse(maintenance.DateLayout, doneOn)
+		return
+	}, `SELECT w.job_id, w.top_up, v.done_on, v.odometer_km, w.wax_factor FROM work w JOIN visits v ON v.id = w.visit_id
+		WHERE w.job_id IS NOT NULL ORDER BY v.done_on, v.id, w.id`)
+	out := map[int64]JobRecord{}
+	for _, x := range rows { // oldest first, so the latest stays
+		rec := out[x.jobID]
+		if x.topUp {
+			rec.TopUp = &x.Service
+		} else {
+			rec.Last = &x.Service
+		}
+		out[x.jobID] = rec
+	}
+	return out, err
+}
+
+// PartWork is a recurring job done on a part.
+type PartWork struct {
+	PartID int64
+	Job    string
+	TopUp  bool
+	maintenance.PartService
+}
+
+// PartWork lists the recurring jobs done on parts, oldest first.
+func (s *Store) PartWork(ctx context.Context) ([]PartWork, error) {
+	return collect(ctx, s.db, func(r *sql.Rows) (x PartWork, err error) {
+		var doneOn string
+		if err = r.Scan(&x.PartID, &x.Job, &x.TopUp, &doneOn, &x.PartKm, &x.Lasts); err != nil {
+			return
+		}
+		x.DoneOn, err = time.Parse(maintenance.DateLayout, doneOn)
+		return
+	}, `SELECT w.part_id, j.name, w.top_up, v.done_on, w.part_km, w.wax_factor
+		FROM work w JOIN visits v ON v.id = w.visit_id JOIN jobs j ON j.id = w.job_id
+		WHERE w.part_id IS NOT NULL ORDER BY v.done_on, v.id, w.id`)
+}
+
+// VisitFilter narrows History. Zero fields match everything.
+type VisitFilter struct {
+	Bike, Job  string
+	PartID     int64
+	OpenAdvice bool // only visits with advice still to follow
+	Limit      int
+}
+
+// History lists visits, newest first.
+func (s *Store) History(ctx context.Context, f VisitFilter) ([]maintenance.Visit, error) {
+	if f.Limit <= 0 {
+		f.Limit = -1
+	}
+	return loadVisits(ctx, s.db, `WHERE (? = '' OR b.name = ?)
+		AND (? = '' OR EXISTS (SELECT 1 FROM work w JOIN jobs j ON j.id = w.job_id WHERE w.visit_id = v.id AND j.name = ?))
+		AND (? = 0 OR EXISTS (SELECT 1 FROM work w WHERE w.visit_id = v.id AND w.part_id = ?))
+		AND (NOT ? OR (v.advice <> '' AND NOT v.advice_done AND NOT b.retired))
+		ORDER BY v.done_on DESC, v.id DESC LIMIT ?`,
+		strings.TrimSpace(f.Bike), strings.TrimSpace(f.Bike), strings.TrimSpace(f.Job), strings.TrimSpace(f.Job), f.PartID, f.PartID, f.OpenAdvice, f.Limit)
+}
+
+func oneVisit(ctx context.Context, q querier, id int64) (maintenance.Visit, error) {
+	found, err := loadVisits(ctx, q, "WHERE v.id = ?", id)
+	if err != nil {
+		return maintenance.Visit{}, err
+	}
+	if len(found) == 0 {
+		return maintenance.Visit{}, fmt.Errorf("service %d: %w", id, ErrNotFound)
+	}
+	return found[0], nil
+}
+
+func loadVisits(ctx context.Context, q querier, where string, args ...any) ([]maintenance.Visit, error) {
+	visits, err := collect(ctx, q, func(r *sql.Rows) (v maintenance.Visit, err error) {
+		var doneOn string
+		if err = r.Scan(&v.ID, &v.Bike, &doneOn, &v.OdometerKm, &v.DoneBy, &v.Cost, &v.LabourCost, &v.PartsCost, &v.Note, &v.Advice, &v.AdviceDone); err != nil {
+			return
+		}
+		v.DoneOn, err = time.Parse(maintenance.DateLayout, doneOn)
+		return
+	}, `SELECT v.id, b.name, v.done_on, v.odometer_km, v.done_by, v.cost, v.labour_cost, v.parts_cost, v.note, v.advice, v.advice_done
+		FROM visits v JOIN bikes b ON b.id = v.bike_id `+where, args...)
+	if err != nil {
+		return nil, err
+	}
+	index := make(map[int64]int, len(visits))
+	for i, v := range visits {
+		index[v.ID] = i
+	}
+	type row struct {
+		visitID int64
+		maintenance.Work
+	}
+	work, err := collect(ctx, q, func(r *sql.Rows) (w row, err error) {
+		var measurements string
+		var job, kind, name, brand, model, wax, product sql.NullString
+		if err = r.Scan(&w.visitID, &job, &w.Title, &w.TopUp, &w.Products, &w.Note, &measurements, &w.PartID, &w.PartKm,
+			&kind, &name, &brand, &model, &w.WaxID, &w.WaxFactor, &wax, &product); err != nil {
+			return
+		}
+		w.Job = job.String
+		if w.PartID != nil {
+			w.Part = maintenance.Part{ID: *w.PartID, Type: kind.String, Name: name.String, Brand: brand.String, Model: model.String}.Label()
+		}
+		if w.WaxID != nil {
+			w.Wax = maintenance.Wax{ID: *w.WaxID, Name: wax.String, Product: product.String}.Label()
+		}
+		err = json.Unmarshal([]byte(measurements), &w.Measurements)
+		return
+	}, `SELECT w.visit_id, j.name, w.title, w.top_up, w.products, w.note, w.measurements, w.part_id, w.part_km, p.type, p.name, p.brand, p.model,
+			w.wax_id, w.wax_factor, x.name, x.product
+		FROM work w LEFT JOIN jobs j ON j.id = w.job_id LEFT JOIN parts p ON p.id = w.part_id LEFT JOIN waxes x ON x.id = w.wax_id ORDER BY w.id`)
+	if err != nil {
+		return nil, err
+	}
+	for _, w := range work {
+		if i, ok := index[w.visitID]; ok {
+			visits[i].Work = append(visits[i].Work, w.Work)
+		}
+	}
+	return visits, nil
+}

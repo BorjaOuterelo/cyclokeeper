@@ -22,7 +22,7 @@ func on(s string) time.Time {
 
 func open(t *testing.T, path string) *Store {
 	t.Helper()
-	s, err := Open(context.Background(), path)
+	s, err := Open(context.Background(), path, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,51 +66,122 @@ func TestSaveJobRejects(t *testing.T) {
 	}
 }
 
-func TestLastServiceIsLatestByDateNotByEntry(t *testing.T) {
-	s := withWax(t)
-	for _, v := range []maintenance.Service{
-		{Bike: "Road", Job: "wax", DoneOn: on("2026-05-10"), OdometerKm: p(2000.0)},
-		{Bike: "Road", Job: "wax", DoneOn: on("2026-05-01"), OdometerKm: p(1700.0)}, // entered late
-	} {
-		if _, _, err := s.LogService(t.Context(), v); err != nil {
-			t.Fatal(err)
-		}
-	}
-	last, err := s.LastServices(t.Context())
+// visit is one job done on Road.
+func visit(date string, odo *float64, w maintenance.Work) maintenance.Visit {
+	return maintenance.Visit{Bike: "road", DoneOn: on(date), OdometerKm: odo, Work: []maintenance.Work{w}}
+}
+
+func logged(t *testing.T, s *Store, v maintenance.Visit) maintenance.Visit {
+	t.Helper()
+	out, err := s.LogVisit(t.Context(), v, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(last) != 1 {
-		t.Fatalf("got %d, want 1", len(last))
+	return out
+}
+
+var wax = maintenance.Work{Job: "wax"}
+
+func TestJobRecordIsLatestByDateNotByEntry(t *testing.T) {
+	s := withWax(t)
+	quick := maintenance.Work{Job: "wax", TopUp: true}
+	if _, err := s.LogVisit(t.Context(), visit("2026-05-11", p(2100.0), quick), nil); err == nil {
+		t.Error("the job has no top_up_km yet: want an error")
 	}
-	for _, v := range last {
-		if *v.OdometerKm != 2000 {
-			t.Errorf("last odometer = %v, want 2000", *v.OdometerKm)
+	if _, err := s.SaveJob(t.Context(), JobChange{Bike: "Road", Name: "Wax", TopUpKm: p(100.0)}); err != nil {
+		t.Fatal(err)
+	}
+	logged(t, s, visit("2026-05-10", p(2000.0), wax))
+	logged(t, s, visit("2026-05-01", p(1700.0), wax)) // entered late
+	logged(t, s, visit("2026-05-11", p(2100.0), quick))
+	records, err := s.JobRecords(t.Context())
+	if err != nil || len(records) != 1 {
+		t.Fatalf("records = %v, %v", records, err)
+	}
+	for _, r := range records {
+		if *r.Last.OdometerKm != 2000 || *r.TopUp.OdometerKm != 2100 {
+			t.Errorf("last = %v, top-up = %v", *r.Last.OdometerKm, *r.TopUp.OdometerKm)
 		}
 	}
 }
 
-func TestLogServiceNeedsOdometerForKmJobs(t *testing.T) {
+func TestVisitRefusals(t *testing.T) {
 	s := withWax(t)
-	if _, _, err := s.LogService(t.Context(), maintenance.Service{Bike: "Road", Job: "Wax", DoneOn: on("2026-05-10")}); err == nil {
-		t.Error("want an error")
+	for name, v := range map[string]maintenance.Visit{
+		"km job without odometer": visit("2026-05-10", nil, wax),
+		"unknown job":             visit("2026-05-10", p(1.0), maintenance.Work{Job: "wxa"}),
+		"unknown part":            visit("2026-05-10", p(1.0), maintenance.Work{Title: "true wheel", PartID: p(int64(9))}),
+		"part km without part":    visit("2026-05-10", p(1.0), maintenance.Work{Title: "true wheel", PartKm: p(9.0)}),
+		"good work, then bad": {Bike: "Road", DoneOn: on("2026-05-10"), OdometerKm: p(1.0),
+			Work: []maintenance.Work{wax, {Job: "nope"}}},
+	} {
+		if _, err := s.LogVisit(t.Context(), v, nil); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
 	}
-	if h, _ := s.History(t.Context(), "", "", 10); len(h) != 0 {
+	if h, _ := s.History(t.Context(), VisitFilter{}); len(h) != 0 {
 		t.Error("nothing should be stored")
 	}
 }
 
-func TestDeleteService(t *testing.T) {
+func TestWorkshopVisit(t *testing.T) {
 	s := withWax(t)
-	v, _, err := s.LogService(t.Context(), maintenance.Service{Bike: "Road", Job: "Wax", DoneOn: on("2026-05-10"), OdometerKm: p(1.0)})
-	if err != nil {
+	ctx := t.Context()
+	v := logged(t, s, maintenance.Visit{
+		Bike: "Road", DoneOn: on("2026-05-10"), OdometerKm: p(500.0), DoneBy: "Corner Shop",
+		LabourCost: p(20.0), PartsCost: p(5.0), Advice: "new cassette soon",
+		Work: []maintenance.Work{
+			{Job: "wax", Products: "Acme wax", Measurements: []maintenance.Measurement{{What: "chain wear", Value: 0.3, Unit: "%"}}},
+			{Title: "True rear wheel"},
+		},
+	})
+	if *v.Cost != 25 || len(v.Work) != 2 || v.Work[0].Measurements[0].Value != 0.3 || v.Work[1].Title != "True rear wheel" {
+		t.Errorf("visit = %+v", v)
+	}
+	if h, _ := s.History(ctx, VisitFilter{OpenAdvice: true}); len(h) != 1 {
+		t.Errorf("open advice = %+v", h)
+	}
+	v, err := s.UpdateVisit(ctx, v.ID, VisitChange{PartsCost: p(15.0), OdometerKm: p(510.0), AdviceDone: p(true)})
+	if err != nil || *v.Cost != 35 || *v.OdometerKm != 510 || v.DoneBy != "Corner Shop" || len(v.Work) != 2 {
+		t.Errorf("updated = %+v, %v", v, err)
+	}
+	if h, _ := s.History(ctx, VisitFilter{OpenAdvice: true}); len(h) != 0 {
+		t.Error("the advice was followed")
+	}
+	if v, err = s.UpdateVisit(ctx, v.ID, VisitChange{Work: []maintenance.Work{wax}}); err != nil || len(v.Work) != 1 {
+		t.Errorf("work replaced = %+v, %v", v, err)
+	}
+	if _, err := s.DeleteVisit(ctx, v.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.DeleteService(t.Context(), v.ID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.DeleteService(t.Context(), v.ID); !errors.Is(err, ErrNotFound) {
+	if _, err := s.DeleteVisit(ctx, v.ID); !errors.Is(err, ErrNotFound) {
 		t.Errorf("second delete: %v", err)
+	}
+}
+
+func TestRenameAndRetire(t *testing.T) {
+	s := withWax(t)
+	ctx := t.Context()
+	if err := s.AddBike(ctx, "Gravel"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpdateBike(ctx, "Road", p("gravel"), nil); err == nil {
+		t.Error("name in use: want an error")
+	}
+	if err := s.UpdateBike(ctx, "road", p("Aero"), p(true)); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := s.Bikes(ctx); len(b) != 2 || b[0] != (Bike{"Aero", true}) {
+		t.Errorf("bikes = %+v", b)
+	}
+	if _, err := s.SaveJob(ctx, JobChange{Bike: "Gravel", Name: "Check", EveryDays: p(30)}); err != nil {
+		t.Fatal(err)
+	}
+	if j, err := s.SaveJob(ctx, JobChange{Bike: "Aero", Name: "Wax", NewName: p("Hot wax")}); err != nil || j.Name != "Hot wax" || j.EveryKm != 300 {
+		t.Errorf("job = %+v, %v", j, err)
+	}
+	if jobs, _ := s.Jobs(ctx); len(jobs) != 2 {
+		t.Errorf("a rename must not add a job: %+v", jobs)
 	}
 }
 
@@ -135,7 +206,7 @@ func TestRefusesNewerDatabase(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = s.Close()
-	if _, err := Open(t.Context(), path); err == nil {
+	if _, err := Open(t.Context(), path, ""); err == nil {
 		t.Error("want an error")
 	}
 }

@@ -1,6 +1,9 @@
 package server
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestChainRotationWithWaxing(t *testing.T) {
 	srv, _ := start(t) // today is 2026-05-01
@@ -27,7 +30,7 @@ func TestChainRotationWithWaxing(t *testing.T) {
 	var one, two fitPartOut
 	c.must("fit_part", obj{"bike": "Road", "type": "Chain", "name": "Chain 1", "odometer_km": 1000, "date": "2026-03-01"}, &one)
 	c.must("log_service", obj{"bike": "Road", "job": "Wax chain", "odometer_km": 1000, "date": "2026-03-01"}, nil)
-	if got := wax(1310); got.Status != "due" || got.Part != "Chain 1" {
+	if got := wax(1310); got.Status != "due" || got.Part != "Chain 1 #1" {
 		t.Errorf("after 310 km: %+v", got)
 	}
 
@@ -36,12 +39,16 @@ func TestChainRotationWithWaxing(t *testing.T) {
 	if two.Replaced == nil || two.Replaced.Where != "shelf" || *two.Replaced.TotalKm != 310 {
 		t.Errorf("replaced = %+v", two.Replaced)
 	}
-	if got := wax(1320); got.Status != "ok" || got.Part != "Chain 2" {
+	if got := wax(1320); got.Status != "ok" || got.Part != "Chain 2 #2" ||
+		len(got.Spares) != 1 || !strings.Contains(got.Spares[0], "not ready: 310 km") {
 		t.Errorf("fresh chain: %+v", got)
 	}
 
 	// Wax chain 1 off the bike, then put it back.
 	c.must("log_service", obj{"bike": "Road", "job": "Wax chain", "part_id": one.Fitted.ID, "date": "2026-04-10"}, nil)
+	if got := wax(1320); len(got.Spares) != 1 || !strings.Contains(got.Spares[0], "Chain 1 #1 is on the shelf, ready") {
+		t.Errorf("spare: %+v", got.Spares)
+	}
 	c.must("fit_part", obj{"bike": "Road", "part_id": one.Fitted.ID, "odometer_km": 1600, "date": "2026-04-20"}, nil)
 	if got := wax(1650); got.Status != "ok" || got.LastDone != "2026-04-10" {
 		t.Errorf("chain 1 back on: %+v", got)
@@ -121,9 +128,9 @@ func TestChainOnTrainer(t *testing.T) {
 	c.must("save_job", obj{"bike": "Road", "job": "Wax chain", "every_km": 300, "part_type": "Chain"}, nil)
 	c.must("fit_part", obj{"bike": "Road", "type": "Chain", "odometer_km": 1000, "date": "2026-03-01"}, nil)
 	var jobs listJobsOut
-	c.must("set_trainer", obj{"trainer": "Turbo", "bike": "Road", "trainer_odometer_km": 500, "date": "2026-03-01"}, &jobs)
-	if len(jobs.Trainers) != 1 || jobs.Trainers[0] != (trainerOut{"Turbo", "Road"}) {
-		t.Errorf("trainers = %+v", jobs.Trainers)
+	c.must("share_parts", obj{"bike": "Road", "with": "Turbo", "types": []string{"Chain", "Pedals"}, "with_odometer_km": 500, "date": "2026-03-01"}, &jobs)
+	if len(jobs.Shared) != 1 || jobs.Shared[0].With != "Turbo" || len(jobs.Shared[0].Types) != 2 {
+		t.Errorf("shared = %+v", jobs.Shared)
 	}
 	due := func(odometers ...obj) dueOut {
 		t.Helper()
@@ -142,13 +149,114 @@ func TestChainOnTrainer(t *testing.T) {
 	if c.call("log_service", wax, nil) {
 		t.Error("the trainer's odometer is required")
 	}
-	wax["trainer_odometer_km"] = 710
+	wax["other_odometers"] = []obj{turbo}
 	var logged logServiceOut
 	c.must("log_service", wax, &logged)
-	if *logged.Logged.PartKm != 310 {
+	if *logged.Logged.Work[0].PartKm != 310 {
 		t.Errorf("logged = %+v", logged.Logged)
 	}
 	if got := due(road, turbo); got.Status != "ok" {
 		t.Errorf("after waxing: %+v", got)
+	}
+}
+
+func TestOnTheGoWax(t *testing.T) {
+	srv, _ := start(t)
+	c := connect(t, srv.URL)
+	c.must("add_bike", obj{"name": "Road"}, nil)
+	c.must("save_job", obj{"bike": "Road", "job": "Wax chain", "every_km": 300, "part_type": "Chain", "top_up_km": 100}, nil)
+	c.must("fit_part", obj{"bike": "Road", "type": "Chain", "odometer_km": 1000, "date": "2026-04-01"}, nil)
+	due := func(km float64) dueOut {
+		var out listDueOut
+		c.must("list_due", obj{"odometers": []obj{{"bike": "Road", "km": km}}}, &out)
+		return out.Jobs[0]
+	}
+	if got := due(1300); got.Status != "due" {
+		t.Errorf("before: %+v", got)
+	}
+	c.must("log_service", obj{"bike": "Road", "job": "Wax chain", "top_up": true, "odometer_km": 1300}, nil)
+	if got := due(1310); got.Status != "ok" || got.LastDone != "" {
+		t.Errorf("after a top-up: %+v", got)
+	}
+	if got := due(1400); got.Status != "due" {
+		t.Errorf("100 km later: %+v", got)
+	}
+}
+
+func TestImportSetsAndUndo(t *testing.T) {
+	srv, _ := start(t)
+	c := connect(t, srv.URL)
+	c.must("add_bike", obj{"name": "Road"}, nil)
+	list := []obj{
+		{"type": "Rear Wheel", "distance_km": 5000, "current": true, "set": "Summer"},
+		{"type": "Rear Tyre", "distance_km": 900, "current": true, "fitted_on": "2026-01-01", "set": "Summer"},
+		{"type": "Rear Tyre", "distance_km": 4100, "removed_on": "2026-01-01", "reason": "worn", "price": 45, "seller": "Bike shop"},
+		{"type": "Rear Wheel", "distance_km": 200, "keep": true, "set": "Winter"},
+	}
+	var got listPartsOut
+	c.must("import_parts", obj{"bike": "Road", "odometer_km": 5000, "parts": list}, &got)
+	if len(got.Parts) != 4 || *got.Parts[1].TotalKm != 900 || got.Parts[2].Where != "retired" || got.Parts[2].Uses[0].Reason != "worn" || *got.Parts[2].Price != 45 || got.Parts[2].Seller != "Bike shop" || got.Parts[3].Where != "shelf" {
+		t.Fatalf("imported = %+v", got.Parts)
+	}
+	var swap fitSetOut
+	c.must("fit_set", obj{"set": "Winter", "bike": "Road", "odometer_km": 5100}, &swap)
+	if len(swap.Fitted) != 1 || len(swap.Removed) != 2 {
+		t.Errorf("swap = %+v", swap)
+	}
+	var undone undoOut
+	c.must("undo_last", obj{}, &undone)
+	if undone.Undone != `fit set "Winter" on Road` || undone.Next != "import 4 parts to Road" {
+		t.Errorf("undone = %+v", undone)
+	}
+	c.must("list_parts", obj{"bike": "Road", "odometers": []obj{{"bike": "Road", "km": 5100}}}, &got)
+	for _, p := range got.Parts {
+		if p.Set == "Summer" && p.Where != "Road" {
+			t.Errorf("not back on: %+v", p)
+		}
+		if p.Type == "Rear Tire" {
+			c.must("correct_use", obj{"part_id": p.ID, "use_id": p.Uses[0].ID, "fitted_at_km": 4000}, &p)
+			if *p.Uses[0].FittedAtKm != 4000 {
+				t.Errorf("corrected = %+v", p)
+			}
+		}
+	}
+	bad := append(list[:0:0], obj{"type": "Chain", "distance_km": 1, "current": true, "keep": true})
+	if c.call("import_parts", obj{"bike": "Road", "odometer_km": 5100, "parts": bad}, nil) {
+		t.Error("on the bike and on the shelf: accepted")
+	}
+}
+
+// The list as Strava has it: one entry for each wax, with a wrong date.
+func TestImportThenMergeWaxes(t *testing.T) {
+	srv, _ := start(t)
+	c := connect(t, srv.URL)
+	c.must("add_bike", obj{"name": "Road"}, nil)
+	c.must("save_job", obj{"bike": "Road", "job": "Wax chain", "every_km": 300, "part_type": "Chain"}, nil)
+	var got listPartsOut
+	c.must("import_parts", obj{"bike": "Road", "odometer_km": 1000, "parts": []obj{
+		{"type": "Chain", "name": "2-w1", "distance_km": 320, "fitted_on": "2026-01-01", "removed_on": "2026-02-06"},
+		{"type": "Chain", "name": "2-w2", "distance_km": 280, "fitted_on": "2026-02-01", "removed_on": "2026-03-01", "price": 30, "seller": "Bike shop"},
+		{"type": "Chain", "name": "2-w3", "distance_km": 50, "fitted_on": "2026-03-01", "current": true},
+	}}, &got)
+	if len(got.Warnings) != 1 || !strings.Contains(got.Warnings[0], "from 2026-02-01 to 2026-02-06") {
+		t.Fatalf("warnings = %v", got.Warnings)
+	}
+	merge := obj{"into": 1, "parts": []int64{2, 3}, "job": "Wax chain"}
+	if c.call("merge_parts", merge, nil) {
+		t.Error("overlapping parts merged")
+	}
+	var fixed checkedPartOut
+	c.must("correct_use", obj{"part_id": 1, "use_id": got.Parts[0].Uses[0].ID, "removed_on": "2026-02-01", "distance_km": 300}, &fixed)
+	if len(fixed.Warnings) != 0 || fixed.ID != 1 {
+		t.Errorf("corrected = %+v", fixed)
+	}
+	c.must("merge_parts", merge, nil)
+	got = listPartsOut{}
+	c.must("list_parts", obj{"odometers": []obj{{"bike": "Road", "km": 1000}}}, &got)
+	if len(got.Parts) != 1 || len(got.Warnings) != 0 || *got.Parts[0].TotalKm != 630 || *got.Parts[0].Price != 30 || got.Parts[0].Seller != "Bike shop" {
+		t.Fatalf("parts = %+v", got)
+	}
+	if w := got.Parts[0].Services[0]; w.Times != 3 || *w.KmSince != 50 || len(w.Lasted) != 2 || w.Lasted[0] != 300 || *w.AverageKm != 290 {
+		t.Errorf("waxes = %+v", w)
 	}
 }

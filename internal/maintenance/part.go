@@ -30,16 +30,17 @@ func ParsePartType(s string) (string, error) {
 	return PartTypes[i], nil
 }
 
-// wornOnTrainer are the types that work while the bike is on a direct-drive
-// trainer. The rear wheel is off, taking its cassette, tyre and rotor with it,
-// and nothing else rolls or brakes.
-var wornOnTrainer = []string{
-	"Bottom Bracket", "Chain", "Chainrings", "Crankset", "Front Derailleur", "Front Shifter Cable",
-	"Pedals", "Rear Derailleur", "Rear Shifter Cable", "Saddle", "Shift Levers",
-}
+// Reasons are why a part came off.
+var Reasons = []string{"worn", "damaged", "swapped", "upgraded", "sold", "other"}
 
-// WornOnTrainer reports whether trainer km count for this type of part.
-func WornOnTrainer(partType string) bool { return slices.Contains(wornOnTrainer, partType) }
+// ParseReason checks a reason. Empty means unknown.
+func ParseReason(s string) (string, error) {
+	s = strings.ToLower(strings.TrimSpace(s))
+	if s != "" && !slices.Contains(Reasons, s) {
+		return "", fmt.Errorf("unknown reason %q; use one of: %s", s, strings.Join(Reasons, ", "))
+	}
+	return s, nil
+}
 
 // Use is one stretch of a part on a bike. It is open while the part is still
 // fitted: FittedKm is then set and DistanceKm is not. A finished use only needs
@@ -51,14 +52,15 @@ type Use struct {
 	FittedKm   *float64   // the bike's odometer when fitted
 	RemovedOn  *time.Time
 	DistanceKm *float64
-	// Borrowed marks the use on a trainer of a part that stays on its bike. The
-	// part then has two open uses, and both add to its km.
+	Reason     string // why it came off, one of Reasons or empty
+	// Borrowed marks the use on another bike that shares the part, such as an
+	// indoor trainer. The part then has several open uses, and all add to its km.
 	Borrowed bool
 }
 
 // Part is one physical part. It can move between bikes or wait on the shelf.
 type Part struct {
-	ID        int64
+	ID        int64 // permanent, and shown to the rider as #ID
 	Type      string
 	Name      string // the rider's own label, such as "Chain 2"
 	Brand     string
@@ -66,30 +68,35 @@ type Part struct {
 	Notes     string
 	WeightKg  float64
 	ReplaceKm float64 // remind to replace it after this many km; 0 is never
+	Price     *float64
+	Seller    string // where it was bought
+	Set       string // parts with the same set name are swapped together
 	Retired   bool
 	Uses      []Use // oldest first
 }
 
 // Validate reports whether the part's own details make sense.
 func (p Part) Validate() error {
-	if !(p.WeightKg >= 0 && p.ReplaceKm >= 0) { // also catches NaN
-		return errors.New("weight and replacement distance cannot be negative")
+	if !(p.WeightKg >= 0 && p.ReplaceKm >= 0) || (p.Price != nil && !(*p.Price >= 0)) { // also catches NaN
+		return errors.New("weight, price and replacement distance cannot be negative")
 	}
 	return nil
 }
 
-// Label describes the part to a person.
+// Label describes the part to a person. The number tells apart parts of the
+// same brand and model.
 func (p Part) Label() string {
-	details := strings.TrimSpace(p.Brand + " " + p.Model)
-	switch {
-	case p.Name == "" && details == "":
-		return p.Type
-	case p.Name == "":
-		return details
-	case details == "":
-		return p.Name
+	label := p.Name
+	if label == "" {
+		label = p.Type
 	}
-	return p.Name + " (" + details + ")"
+	if p.ID != 0 {
+		label += fmt.Sprintf(" #%d", p.ID)
+	}
+	if details := strings.TrimSpace(p.Brand + " " + p.Model); details != "" {
+		label += " (" + details + ")"
+	}
+	return label
 }
 
 // Fitted returns the open use on the part's own bike, if it is on one.
@@ -129,26 +136,18 @@ func (o Odometers) Get(bike string) *float64 {
 	return nil
 }
 
-// At pairs the readings taken at one moment with the bike the part is on and
-// the trainer that bike is used on, if any. The trainer's reading is then required.
-func (p Part) At(bikeKm float64, trainerKm *float64) (Odometers, error) {
-	o := Odometers{}
-	for _, u := range p.Uses {
-		switch {
-		case u.DistanceKm != nil:
-		case !u.Borrowed:
-			o.Set(u.Bike, bikeKm)
-		case trainerKm == nil:
-			return o, fmt.Errorf("%s is also used on the trainer %s, so trainer_odometer_km is required: the total km of %s at that moment", p.Label(), u.Bike, u.Bike)
-		default:
-			o.Set(u.Bike, *trainerKm)
-		}
+// Distance is the km between two readings of an odometer. Sources round
+// differently, so a reading less than 1 km lower counts as no distance. ok is
+// false if it is lower than that, or not a number.
+func Distance(from, to float64) (km float64, ok bool) {
+	if !(to > from-1) {
+		return 0, false
 	}
-	return o, nil
+	return max(0, to-from), true
 }
 
-// Km is the part's total distance. It needs the odometer of every bike and
-// trainer the part is on now. The error has one line for each problem.
+// Km is the part's total distance. It needs the odometer of every bike the
+// part is used on now. The error has one line for each problem.
 func (p Part) Km(odometers Odometers) (float64, error) {
 	km := p.FinishedKm()
 	var problems []error
@@ -157,14 +156,15 @@ func (p Part) Km(odometers Odometers) (float64, error) {
 			continue
 		}
 		now := odometers.Get(u.Bike)
-		switch {
-		case now == nil:
+		if now == nil {
 			problems = append(problems, fmt.Errorf("current odometer of %s in km", u.Bike))
-		case !(*now >= *u.FittedKm):
-			problems = append(problems, fmt.Errorf("odometer reading %.1f km of %s is below the %.1f km when %s was fitted; check it", *now, u.Bike, *u.FittedKm, p.Label()))
-		default:
-			km += *now - *u.FittedKm
+			continue
 		}
+		done, ok := Distance(*u.FittedKm, *now)
+		if !ok {
+			problems = append(problems, fmt.Errorf("odometer reading %.1f km of %s is below the %.1f km when %s was fitted; check it", *now, u.Bike, *u.FittedKm, p.Label()))
+		}
+		km += done
 	}
 	if len(problems) > 0 {
 		return 0, errors.Join(problems...)
@@ -173,15 +173,15 @@ func (p Part) Km(odometers Odometers) (float64, error) {
 }
 
 // EvaluatePart works out the state of a job that counts the km of a part. last
-// is the job's latest service on that same part. Without one, the job counts
-// from when the part was new.
-func EvaluatePart(j Job, p Part, last *PartService, odometers Odometers, today time.Time) Result {
+// is the job's latest service on that same part and topUp its latest top-up.
+// Without a service, the job counts from when the part was new.
+func EvaluatePart(j Job, p Part, last, topUp *PartService, rides []Ride, odometers Odometers, today time.Time) Result {
 	km, err := p.Km(odometers)
 	if err != nil && j.EveryKm > 0 {
 		// Calendar intervals can still make it due.
 		r := Result{Status: NeedsReading, Missing: strings.Split(err.Error(), "\n")}
 		if j.EveryDays > 0 {
-			byDate := EvaluatePart(Job{Bike: j.Bike, Name: j.Name, EveryDays: j.EveryDays}, p, last, odometers, today)
+			byDate := EvaluatePart(Job{Bike: j.Bike, Name: j.Name, EveryDays: j.EveryDays}, p, last, topUp, rides, odometers, today)
 			r.Usage = byDate.Usage
 			if byDate.Status.Rank() < r.Status.Rank() {
 				r.Status = byDate.Status
@@ -191,17 +191,55 @@ func EvaluatePart(j Job, p Part, last *PartService, odometers Odometers, today t
 	}
 	base := Service{OdometerKm: new(float64)}
 	if last != nil {
-		base.DoneOn, base.OdometerKm = last.DoneOn, &last.PartKm
+		base.DoneOn, base.OdometerKm, base.Lasts = last.DoneOn, &last.PartKm, last.Lasts
 	} else if len(p.Uses) > 0 && p.Uses[0].FittedOn != nil {
 		base.DoneOn = *p.Uses[0].FittedOn
 	} else if j.EveryDays > 0 {
 		return Evaluate(j, nil, Reading{}, today)
 	}
-	return Evaluate(j, &base, Reading{OdometerKm: &km}, today)
+	r := Reading{OdometerKm: &km}
+	var since *time.Time
+	if last != nil {
+		since = &last.DoneOn
+	}
+	r.WetKm = p.WetKm(rides, since, nil)
+	if topUp != nil {
+		r.TopUpKm, r.TopUpWetKm = &topUp.PartKm, p.WetKm(rides, since, &topUp.DoneOn)
+	}
+	return Evaluate(j, &base, r, today)
 }
 
 // PartService is a service done on a part.
 type PartService struct {
 	DoneOn time.Time
 	PartKm float64 // the part's total km at that moment
+	Lasts  float64 // as in Service
+}
+
+// Lasted returns the km between each service and the next, oldest first. The
+// stretch since the last one is not over, so it is left out.
+func Lasted(services []PartService) []float64 {
+	var km, out []float64
+	for _, s := range services {
+		km = append(km, s.PartKm)
+	}
+	slices.Sort(km) // a service may be logged late, or with a wrong date
+	for i := 1; i < len(km); i++ {
+		out = append(out, km[i]-km[i-1])
+	}
+	return out
+}
+
+// Spare says whether a part waiting on the shelf is ready to go on, as far as a
+// job is concerned: a chain is ready if it was waxed after its last ride.
+func Spare(j Job, p Part, last *PartService) string {
+	km := p.FinishedKm()
+	since := km
+	if last != nil {
+		since = km - last.PartKm
+	}
+	if since < 0.5 { // less than any ride, so only rounding
+		return p.Label() + " is on the shelf, ready to fit"
+	}
+	return fmt.Sprintf("%s is on the shelf but not ready: %.0f km since %q was last done", p.Label(), since, j.Name)
 }
