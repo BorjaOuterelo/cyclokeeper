@@ -5,15 +5,16 @@
 #
 # FOLDER holds compose.yaml, and the database in FOLDER/data (a bind mount).
 # Prints nothing if there is nothing to do. If the new version does not start,
-# it puts back the old one with its data, exits with an error, and leaves that
-# version alone from then on. Delete FOLDER/.update-failed to try it again.
+# it puts back the old one with its data, exits with status 2, and leaves that
+# version alone from then on. Other errors have status 1 and change nothing. Delete FOLDER/.update-failed to try it again.
 set -euo pipefail
 
 image=ghcr.io/borjaouterelo/cyclokeeper
 latest_url=https://api.github.com/repos/BorjaOuterelo/cyclokeeper/releases/latest
 PATH=$PATH:/usr/local/bin # where Synology has docker
 
-fail() { echo "Cyclokeeper: $*" >&2; exit 1; }
+status=1
+fail() { echo "Cyclokeeper: $*" >&2; exit "$status"; }
 
 check=
 if [ "${1:-}" = --check ]; then check=1; shift; fi
@@ -49,6 +50,7 @@ healthy() {
 saved=data/before-$new
 restore() {
 	trap - ERR INT TERM
+	status=2
 	docker compose logs --tail 20 cyclokeeper >&2 || true
 	docker compose stop cyclokeeper >&2 || true
 	if [ -f "$saved/complete" ]; then

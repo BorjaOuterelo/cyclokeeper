@@ -4,7 +4,8 @@
 #
 # Needs in updates.env: UPDATE_FEED, FOLDER (this folder's full path), and the numbers
 # RUN_AS (user:group that owns the folder) and DOCKER_GROUP (the group of
-# /var/run/docker.sock). It controls Docker, which is as good as root on the
+# /var/run/docker.sock). Optional: UPDATE_ALERTS, another ntfy topic, which gets
+# a message if an update goes wrong. It controls Docker, which is as good as root on the
 # machine, so it opens no port and runs only the scripts in this folder.
 name: cyclokeeper-updates
 services:
@@ -23,6 +24,7 @@ services:
     environment:
       HOME: /tmp
       UPDATE_FEED: "${UPDATE_FEED:?}"
+      UPDATE_ALERTS: "${UPDATE_ALERTS:-}"
     entrypoint: ["bash", "${FOLDER:?}/watch.sh", "${FOLDER:?}"]
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
