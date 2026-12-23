@@ -22,7 +22,7 @@ type logRideIn struct {
 	Bike    string  `json:"bike" jsonschema:"bike name from list_jobs"`
 	Date    string  `json:"date" jsonschema:"day of the ride, YYYY-MM-DD"`
 	Km      float64 `json:"km" jsonschema:"distance of this ride, in km"`
-	Wet     bool    `json:"wet" jsonschema:"whether the bike got wet or muddy, as the user says"`
+	Wet     bool    `json:"wet" jsonschema:"whether the chain got wet or muddy, as the user says; false for a light spray"`
 	Note    string  `json:"note,omitempty" jsonschema:"what the user said about the conditions, in their own words"`
 	RideID  string  `json:"ride_id,omitempty" jsonschema:"the ride's id in the ride source, so that it is saved once"`
 	Weather weather `json:"weather,omitzero" jsonschema:"what the ride source says"`

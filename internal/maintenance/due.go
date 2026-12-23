@@ -35,7 +35,7 @@ type Job struct {
 	// TopUpKm is how far a quick top-up, such as wax from a bottle, carries the
 	// job. 0 means the job has no top-ups.
 	TopUpKm float64
-	// WetFactor is how many km each wet km counts for, such as 2 for waxing. 0
+	// WetFactor is how many km each wet km counts for, such as 3 for waxing. 0
 	// means that wet rides count like any other.
 	WetFactor float64
 	// StartOn and StartKm say where to count from while the job was never logged.

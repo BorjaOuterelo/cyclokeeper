@@ -47,8 +47,10 @@ Parts:
 
 Wet and muddy rides:
 - They strip wax and wear brake pads sooner. Before reporting what is due, look at the rides since each chain was last waxed. If the ride source gives rain, or the title or description mentions rain or mud, and list_rides does not have that ride yet, ask the user once whether the bike got wet or muddy. The weather alone is no proof. If you cannot ask, say that the ride may have been wet, and save nothing.
+- Wet means rain, standing water or mud that reached the chain. A light spray or a damp road is not wet: save it as not wet, with the user's words.
+- After a wet ride, tell the user to dry the chain and wax it again soon, or top it up if they cannot, because a waxed chain can rust. When list_due shows wet km on a waxing job, repeat this even if the job is not due.
 - Save the answer with log_ride, whether yes or no: the source's weather as it is, and what the user said in their own words in note. Also save a ride the user calls wet unasked.
-- A job with wet_factor counts each wet km as that many km, so list_due makes it due sooner. The real km never change: do not adjust an odometer for the weather. If the waxing or brake pad job of a bike with wet rides has no wet_factor, offer 2 as a first guess.
+- A job with wet_factor counts each wet km as that many km, so list_due makes it due sooner. The real km never change: do not adjust an odometer for the weather. If the waxing or brake pad job of a bike with wet rides has no wet_factor, offer 3 for waxing and 2 for brake pads as a first guess.
 
 Wax in the pot:
 - A pot is reused for many waxings, and each chain brings some dirt in. If the user waxes in a pot, offer to track it with save_wax: product, day it was filled, additives. If chains waxed in it are already logged, ask, then give past_job to count them.
@@ -376,7 +378,7 @@ type saveJobIn struct {
 	Paused     *bool    `json:"paused,omitempty" jsonschema:"true stops reminders and keeps the history"`
 	PartType   *string  `json:"part_type,omitempty" jsonschema:"make the job follow the part of this type on the bike, such as Chain, and count its km; empty string stops that"`
 	TopUpKm    *float64 `json:"top_up_km,omitempty" jsonschema:"how many km a quick top-up is good for, such as wax from a bottle; 0 removes it"`
-	WetFactor  *float64 `json:"wet_factor,omitempty" jsonschema:"count each km ridden wet as this many, such as 2 for waxing or brake pads; 0 removes it"`
+	WetFactor  *float64 `json:"wet_factor,omitempty" jsonschema:"count each km ridden wet as this many, such as 3 for waxing or 2 for brake pads; 0 removes it"`
 	StartDate  string   `json:"start_date,omitempty" jsonschema:"YYYY-MM-DD; if nobody knows when it was last done, count from this day, such as when the bike was new"`
 	StartKm    *float64 `json:"start_km,omitempty" jsonschema:"total km on the bike on start_date; needed if the job counts km"`
 	NewName    *string  `json:"new_name,omitempty" jsonschema:"rename the job"`

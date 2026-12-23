@@ -91,9 +91,9 @@ A top-up then postpones the job by that much, never by more than one extra inter
 
 Wet rides strip wax and wear brake pads sooner. Say how much on the job:
 
-> Count wet km double for waxing the chain.
+> Count wet km triple for waxing the chain.
 
-When your ride source shows rain, or your ride's title mentions mud, the assistant asks whether the bike got wet. Your answer is saved with the weather, so later checks know about it: after 100 wet and 60 dry km, the wax is at 260 of 300 km. The chain's real distance stays 160 km.
+When your ride source shows rain, or your ride's title mentions mud, the assistant asks whether the bike got wet. Your answer is saved with the weather, so later checks know about it: after 50 wet and 60 dry km, the wax is at 210 of 300 km. The chain's real distance stays 110 km. A light spray doesn't count as wet. After a real soaking, dry the chain and wax it again soon, whatever the km say.
 
 ### The wax in the pot
 
