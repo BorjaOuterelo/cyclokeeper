@@ -190,12 +190,12 @@ func TestImportSetsAndUndo(t *testing.T) {
 	list := []obj{
 		{"type": "Rear Wheel", "distance_km": 5000, "current": true, "set": "Summer"},
 		{"type": "Rear Tyre", "distance_km": 900, "current": true, "fitted_on": "2026-01-01", "set": "Summer"},
-		{"type": "Rear Tyre", "distance_km": 4100, "removed_on": "2026-01-01", "reason": "worn", "price": 45},
+		{"type": "Rear Tyre", "distance_km": 4100, "removed_on": "2026-01-01", "reason": "worn", "price": 45, "seller": "Bike shop"},
 		{"type": "Rear Wheel", "distance_km": 200, "keep": true, "set": "Winter"},
 	}
 	var got listPartsOut
 	c.must("import_parts", obj{"bike": "Road", "odometer_km": 5000, "parts": list}, &got)
-	if len(got.Parts) != 4 || *got.Parts[1].TotalKm != 900 || got.Parts[2].Where != "retired" || got.Parts[2].Uses[0].Reason != "worn" || got.Parts[3].Where != "shelf" {
+	if len(got.Parts) != 4 || *got.Parts[1].TotalKm != 900 || got.Parts[2].Where != "retired" || got.Parts[2].Uses[0].Reason != "worn" || *got.Parts[2].Price != 45 || got.Parts[2].Seller != "Bike shop" || got.Parts[3].Where != "shelf" {
 		t.Fatalf("imported = %+v", got.Parts)
 	}
 	var swap fitSetOut
@@ -223,5 +223,40 @@ func TestImportSetsAndUndo(t *testing.T) {
 	bad := append(list[:0:0], obj{"type": "Chain", "distance_km": 1, "current": true, "keep": true})
 	if c.call("import_parts", obj{"bike": "Road", "odometer_km": 5100, "parts": bad}, nil) {
 		t.Error("on the bike and on the shelf: accepted")
+	}
+}
+
+// The list as Strava has it: one entry for each wax, with a wrong date.
+func TestImportThenMergeWaxes(t *testing.T) {
+	srv, _ := start(t)
+	c := connect(t, srv.URL)
+	c.must("add_bike", obj{"name": "Road"}, nil)
+	c.must("save_job", obj{"bike": "Road", "job": "Wax chain", "every_km": 300, "part_type": "Chain"}, nil)
+	var got listPartsOut
+	c.must("import_parts", obj{"bike": "Road", "odometer_km": 1000, "parts": []obj{
+		{"type": "Chain", "name": "2-w1", "distance_km": 320, "fitted_on": "2026-01-01", "removed_on": "2026-02-06"},
+		{"type": "Chain", "name": "2-w2", "distance_km": 280, "fitted_on": "2026-02-01", "removed_on": "2026-03-01", "price": 30, "seller": "Bike shop"},
+		{"type": "Chain", "name": "2-w3", "distance_km": 50, "fitted_on": "2026-03-01", "current": true},
+	}}, &got)
+	if len(got.Warnings) != 1 || !strings.Contains(got.Warnings[0], "from 2026-02-01 to 2026-02-06") {
+		t.Fatalf("warnings = %v", got.Warnings)
+	}
+	merge := obj{"into": 1, "parts": []int64{2, 3}, "job": "Wax chain"}
+	if c.call("merge_parts", merge, nil) {
+		t.Error("overlapping parts merged")
+	}
+	var fixed checkedPartOut
+	c.must("correct_use", obj{"part_id": 1, "use_id": got.Parts[0].Uses[0].ID, "removed_on": "2026-02-01", "distance_km": 300}, &fixed)
+	if len(fixed.Warnings) != 0 || fixed.ID != 1 {
+		t.Errorf("corrected = %+v", fixed)
+	}
+	c.must("merge_parts", merge, nil)
+	got = listPartsOut{}
+	c.must("list_parts", obj{"odometers": []obj{{"bike": "Road", "km": 1000}}}, &got)
+	if len(got.Parts) != 1 || len(got.Warnings) != 0 || *got.Parts[0].TotalKm != 630 || *got.Parts[0].Price != 30 || got.Parts[0].Seller != "Bike shop" {
+		t.Fatalf("parts = %+v", got)
+	}
+	if w := got.Parts[0].Services[0]; w.Times != 3 || *w.KmSince != 50 || len(w.Lasted) != 2 || w.Lasted[0] != 300 || *w.AverageKm != 290 {
+		t.Errorf("waxes = %+v", w)
 	}
 }

@@ -19,24 +19,28 @@ func (s *Store) LogVisit(ctx context.Context, v maintenance.Visit, others mainte
 	if err := v.Check(); err != nil {
 		return out, err
 	}
-	err = s.inTx(ctx, "log service on "+v.Bike, func(tx *sql.Tx) error {
-		bikeID, bike, err := findBike(ctx, tx, v.Bike)
-		if err != nil {
-			return err
-		}
-		v.Bike = bike
-		if err := tx.QueryRowContext(ctx, `INSERT INTO visits (bike_id, done_on, odometer_km, done_by, cost, labour_cost, parts_cost, note, advice)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
-			bikeID, v.DoneOn.Format(maintenance.DateLayout), v.OdometerKm, v.DoneBy, v.Cost, v.LabourCost, v.PartsCost, v.Note, v.Advice).Scan(&v.ID); err != nil {
-			return err
-		}
-		if err := saveWork(ctx, tx, v, others); err != nil {
-			return err
-		}
-		out, err = oneVisit(ctx, tx, v.ID)
+	err = s.inTx(ctx, "log service on "+v.Bike, func(tx *sql.Tx) (err error) {
+		out, err = addVisit(ctx, tx, v, others)
 		return err
 	})
 	return out, err
+}
+
+func addVisit(ctx context.Context, tx *sql.Tx, v maintenance.Visit, others maintenance.Odometers) (out maintenance.Visit, err error) {
+	bikeID, bike, err := findBike(ctx, tx, v.Bike)
+	if err != nil {
+		return out, err
+	}
+	v.Bike = bike
+	if err := tx.QueryRowContext(ctx, `INSERT INTO visits (bike_id, done_on, odometer_km, done_by, cost, labour_cost, parts_cost, note, advice)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+		bikeID, v.DoneOn.Format(maintenance.DateLayout), v.OdometerKm, v.DoneBy, v.Cost, v.LabourCost, v.PartsCost, v.Note, v.Advice).Scan(&v.ID); err != nil {
+		return out, err
+	}
+	if err := saveWork(ctx, tx, v, others); err != nil {
+		return out, err
+	}
+	return oneVisit(ctx, tx, v.ID)
 }
 
 // VisitChange edits a visit. Nil fields keep their value, and Work replaces the

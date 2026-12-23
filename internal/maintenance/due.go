@@ -144,12 +144,17 @@ func Evaluate(j Job, last *Service, r Reading, today time.Time) Result {
 	}
 
 	if j.EveryKm > 0 {
+		var used float64
+		ok := false
+		if last.OdometerKm != nil && r.OdometerKm != nil {
+			used, ok = Distance(*last.OdometerKm, *r.OdometerKm)
+		}
 		switch {
 		case last.OdometerKm == nil:
 			need("the last service has no odometer reading")
 		case r.OdometerKm == nil:
 			need("current odometer of %s in km", j.Bike)
-		case *r.OdometerKm < *last.OdometerKm:
+		case !ok:
 			need("odometer reading %.0f km is below the %.0f km logged at the last service; check it", *r.OdometerKm, *last.OdometerKm)
 		default:
 			limit, unit := j.EveryKm, "km"
@@ -160,7 +165,7 @@ func Evaluate(j Job, last *Service, r Reading, today time.Time) Result {
 			if limit > j.EveryKm {
 				unit = "km, stretched by a top-up"
 			}
-			measure(*r.OdometerKm-*last.OdometerKm, limit, unit)
+			measure(used, limit, unit)
 		}
 	}
 	if j.EveryHours > 0 {

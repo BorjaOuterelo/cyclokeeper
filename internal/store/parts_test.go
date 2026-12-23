@@ -244,7 +244,7 @@ func TestSharedChain(t *testing.T) {
 func TestMoveBetweenBikesAndSameAs(t *testing.T) {
 	s := withWax(t)
 	addBikes(t, s, "Gravel")
-	a, _ := fit(t, s, Fit{Part: PartRef{Type: "Pedals", PartChange: PartChange{Brand: p("Acme"), Price: p(40.0)}}, Bike: "Road", On: p(on("2026-01-01")), OdometerKm: 1000})
+	a, _ := fit(t, s, Fit{Part: PartRef{Type: "Pedals", PartChange: PartChange{Brand: p("Acme"), Price: p(40.0), Seller: p(" Bike shop ")}}, Bike: "Road", On: p(on("2026-01-01")), OdometerKm: 1000})
 	move := Fit{Part: PartRef{ID: a.ID}, Bike: "Gravel", On: p(on("2026-02-01")), OdometerKm: 50}
 	if _, _, err := s.FitPart(t.Context(), move); err == nil {
 		t.Error("the odometer of the bike it leaves is required")
@@ -255,7 +255,7 @@ func TestMoveBetweenBikesAndSameAs(t *testing.T) {
 		t.Errorf("km = %v, %v; want 130", km, err)
 	}
 	b, _ := fit(t, s, Fit{Part: PartRef{SameAs: a.ID}, Bike: "Road", On: p(on("2026-02-01")), OdometerKm: 1100})
-	if b.ID == a.ID || b.Type != "Pedals" || b.Brand != "Acme" || b.Price != nil {
+	if b.ID == a.ID || b.Type != "Pedals" || b.Brand != "Acme" || b.Price != nil || b.Seller != "" || a.Seller != "Bike shop" {
 		t.Errorf("same again = %+v", b)
 	}
 }

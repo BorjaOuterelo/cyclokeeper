@@ -14,13 +14,13 @@ import (
 
 // PartChange edits a part's own details. Nil fields keep their value.
 type PartChange struct {
-	Name, Brand, Model, Notes, Set *string
-	WeightKg, ReplaceKm, Price     *float64
-	Retired                        *bool
+	Name, Brand, Model, Notes, Set, Seller *string
+	WeightKg, ReplaceKm, Price             *float64
+	Retired                                *bool
 }
 
 func (c PartChange) apply(p *maintenance.Part) {
-	for dst, v := range map[*string]*string{&p.Name: c.Name, &p.Brand: c.Brand, &p.Model: c.Model, &p.Notes: c.Notes, &p.Set: c.Set} {
+	for dst, v := range map[*string]*string{&p.Name: c.Name, &p.Brand: c.Brand, &p.Model: c.Model, &p.Notes: c.Notes, &p.Set: c.Set, &p.Seller: c.Seller} {
 		if v != nil {
 			*dst = strings.TrimSpace(*v)
 		}
@@ -482,13 +482,13 @@ func upsertPart(ctx context.Context, tx *sql.Tx, ref PartRef) (maintenance.Part,
 		id = p.ID
 	}
 	err := tx.QueryRowContext(ctx, `
-		INSERT INTO parts (id, type, name, brand, model, notes, weight_kg, replace_km, retired, price, set_name)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO parts (id, type, name, brand, model, notes, weight_kg, replace_km, retired, price, set_name, seller)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (id) DO UPDATE SET name = excluded.name, brand = excluded.brand, model = excluded.model,
 			notes = excluded.notes, weight_kg = excluded.weight_kg, replace_km = excluded.replace_km, retired = excluded.retired,
-			price = excluded.price, set_name = excluded.set_name
+			price = excluded.price, set_name = excluded.set_name, seller = excluded.seller
 		RETURNING id`,
-		id, p.Type, p.Name, p.Brand, p.Model, p.Notes, p.WeightKg, p.ReplaceKm, p.Retired, p.Price, p.Set).Scan(&p.ID)
+		id, p.Type, p.Name, p.Brand, p.Model, p.Notes, p.WeightKg, p.ReplaceKm, p.Retired, p.Price, p.Set, p.Seller).Scan(&p.ID)
 	return p, err
 }
 
@@ -517,11 +517,12 @@ func closeUse(ctx context.Context, tx *sql.Tx, p maintenance.Part, u maintenance
 	if u.FittedOn != nil && on.Before(*u.FittedOn) {
 		return fmt.Errorf("%s was only fitted to %s on %s", p.Label(), u.Bike, u.FittedOn.Format(maintenance.DateLayout))
 	}
-	if !(odometerKm >= *u.FittedKm) {
+	km, ok := maintenance.Distance(*u.FittedKm, odometerKm)
+	if !ok {
 		return fmt.Errorf("%s was fitted to %s at %.1f km, so it cannot come off at %.1f km", p.Label(), u.Bike, *u.FittedKm, odometerKm)
 	}
 	_, err := tx.ExecContext(ctx, "UPDATE part_uses SET removed_on = ?, distance_km = ?, reason = ? WHERE id = ?",
-		on.Format(maintenance.DateLayout), odometerKm-*u.FittedKm, reason, u.ID)
+		on.Format(maintenance.DateLayout), km, reason, u.ID)
 	return err
 }
 
@@ -547,9 +548,9 @@ func onePart(ctx context.Context, q querier, id int64) (*maintenance.Part, error
 
 func loadParts(ctx context.Context, q querier, where string, args ...any) ([]maintenance.Part, error) {
 	parts, err := collect(ctx, q, func(r *sql.Rows) (p maintenance.Part, err error) {
-		err = r.Scan(&p.ID, &p.Type, &p.Name, &p.Brand, &p.Model, &p.Notes, &p.WeightKg, &p.ReplaceKm, &p.Retired, &p.Price, &p.Set)
+		err = r.Scan(&p.ID, &p.Type, &p.Name, &p.Brand, &p.Model, &p.Notes, &p.WeightKg, &p.ReplaceKm, &p.Retired, &p.Price, &p.Set, &p.Seller)
 		return
-	}, `SELECT p.id, p.type, p.name, p.brand, p.model, p.notes, p.weight_kg, p.replace_km, p.retired, p.price, p.set_name
+	}, `SELECT p.id, p.type, p.name, p.brand, p.model, p.notes, p.weight_kg, p.replace_km, p.retired, p.price, p.set_name, p.seller
 		FROM parts p `+where+` ORDER BY p.type, p.id`, args...)
 	if err != nil {
 		return nil, err

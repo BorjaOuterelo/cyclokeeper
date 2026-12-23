@@ -69,6 +69,7 @@ type Part struct {
 	WeightKg  float64
 	ReplaceKm float64 // remind to replace it after this many km; 0 is never
 	Price     *float64
+	Seller    string // where it was bought
 	Set       string // parts with the same set name are swapped together
 	Retired   bool
 	Uses      []Use // oldest first
@@ -135,6 +136,16 @@ func (o Odometers) Get(bike string) *float64 {
 	return nil
 }
 
+// Distance is the km between two readings of an odometer. Sources round
+// differently, so a reading less than 1 km lower counts as no distance. ok is
+// false if it is lower than that, or not a number.
+func Distance(from, to float64) (km float64, ok bool) {
+	if !(to > from-1) {
+		return 0, false
+	}
+	return max(0, to-from), true
+}
+
 // Km is the part's total distance. It needs the odometer of every bike the
 // part is used on now. The error has one line for each problem.
 func (p Part) Km(odometers Odometers) (float64, error) {
@@ -145,14 +156,15 @@ func (p Part) Km(odometers Odometers) (float64, error) {
 			continue
 		}
 		now := odometers.Get(u.Bike)
-		switch {
-		case now == nil:
+		if now == nil {
 			problems = append(problems, fmt.Errorf("current odometer of %s in km", u.Bike))
-		case !(*now >= *u.FittedKm):
-			problems = append(problems, fmt.Errorf("odometer reading %.1f km of %s is below the %.1f km when %s was fitted; check it", *now, u.Bike, *u.FittedKm, p.Label()))
-		default:
-			km += *now - *u.FittedKm
+			continue
 		}
+		done, ok := Distance(*u.FittedKm, *now)
+		if !ok {
+			problems = append(problems, fmt.Errorf("odometer reading %.1f km of %s is below the %.1f km when %s was fitted; check it", *now, u.Bike, *u.FittedKm, p.Label()))
+		}
+		km += done
 	}
 	if len(problems) > 0 {
 		return 0, errors.Join(problems...)
@@ -192,6 +204,20 @@ func EvaluatePart(j Job, p Part, last *PartService, topUp *float64, odometers Od
 type PartService struct {
 	DoneOn time.Time
 	PartKm float64 // the part's total km at that moment
+}
+
+// Lasted returns the km between each service and the next, oldest first. The
+// stretch since the last one is not over, so it is left out.
+func Lasted(services []PartService) []float64 {
+	var km, out []float64
+	for _, s := range services {
+		km = append(km, s.PartKm)
+	}
+	slices.Sort(km) // a service may be logged late, or with a wrong date
+	for i := 1; i < len(km); i++ {
+		out = append(out, km[i]-km[i-1])
+	}
+	return out
 }
 
 // Spare says whether a part waiting on the shelf is ready to go on, as far as a

@@ -100,6 +100,7 @@ CREATE UNIQUE INDEX one_own_use_per_part ON part_uses (part_id) WHERE distance_k
 CREATE UNIQUE INDEX one_open_use_per_bike ON part_uses (part_id, bike_id) WHERE distance_km IS NULL;
 ALTER TABLE part_uses ADD COLUMN reason TEXT NOT NULL DEFAULT '';
 ALTER TABLE parts ADD COLUMN price REAL;
+ALTER TABLE parts ADD COLUMN seller TEXT NOT NULL DEFAULT '';
 ALTER TABLE parts ADD COLUMN set_name TEXT NOT NULL DEFAULT '' COLLATE NOCASE;
 
 ALTER TABLE jobs ADD COLUMN top_up_km REAL NOT NULL DEFAULT 0;

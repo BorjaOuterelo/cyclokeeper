@@ -27,7 +27,7 @@ To see what is due, call list_due with every odometer you know. If a job comes b
 
 Services:
 - To log work, get the bike's odometer first, then call log_service once per occasion. One job goes in job. A workshop visit with several things done goes in work, where one-off work has a title instead of a job. For a past date, use the odometer as it was that day.
-- Record what the user tells you: who did it, costs, products, measurements and advice for later. Do not ask for all of it. Always name a measurement the same way, such as "chain wear" in %.
+- Record what the user tells you: who did it, costs, where a part was bought, products, measurements and advice for later. Do not ask for all of it. Always name a measurement the same way, such as "chain wear" in %.
 - A quick top-up, such as wax from a bottle on the go, is not the full job: set top_up. It buys the km in the job's top_up_km and does not restart the interval.
 - If the user does not know when a job was last done, save start_date and start_km on the job, such as when the bike was new. Do not invent a service.
 
@@ -40,6 +40,10 @@ Parts:
 - list_jobs shows what is shared. Always give list_due and list_parts the odometer of both bikes, and give the other bike's in other_odometers when fitting, removing or servicing a shared part. Keep the jobs of a shared part on the bike it belongs to.
 - Waxing or cleaning a chain does not make it a new part.
 - To bring in a parts list from elsewhere, use import_parts once per bike.
+- In such a list, several entries may be one part with a service number in the name, such as "2-w1" and "2-w2" for two waxes of chain 2. Ask the user. If they are one part, import the list as it is, then call merge_parts for each real part, with the job.
+- If an answer has warnings about two parts on a bike at the same time, tell the user, ask which date is right and use correct_use.
+- Rain and mud strip wax and wear brake pads early. If the ride source marks a ride since the last waxing as rain, or its title or description mentions rain or mud, ask whether the bike got wet or muddy. The weather alone is not proof. If it did, suggest waxing the chain and checking the pads now, even if list_due says ok. Ask once per ride, and never change the km to make up for it.
+- list_parts gives the km each waxing lasted. If they are often well above or below the job's interval, say so and suggest another interval.
 - Translate part types and use the English names. Tyres are "Front Tire" and "Rear Tire".
 
 If something was entered wrong, undo_last takes back the latest change. For older mistakes use update_service, update_part or correct_use. Say what was undone.
@@ -66,6 +70,7 @@ type Store interface {
 	UpdateUse(ctx context.Context, partID, useID int64, c store.UseChange) (maintenance.Part, error)
 	AddPastUse(ctx context.Context, u store.PastUse) (maintenance.Part, error)
 	UpdatePart(ctx context.Context, id int64, c store.PartChange) (maintenance.Part, error)
+	MergeParts(ctx context.Context, into int64, others []int64, job string) (maintenance.Part, error)
 	DeletePart(ctx context.Context, id int64) (maintenance.Part, error)
 	Shares(ctx context.Context) ([]store.Share, error)
 	ShareParts(ctx context.Context, bike, with string, types []string, on time.Time, withKm float64) error
@@ -425,7 +430,7 @@ func (t *tools) register(s *mcp.Server) {
 	addTool(s, &mcp.Tool{Name: "save_job", Annotations: edit,
 		Description: "Create a recurring job or change an existing one by the same name. Omitted fields keep their value. With several intervals, whichever runs out first makes it due."}, t.saveJob)
 	addTool(s, &mcp.Tool{Name: "list_parts", Annotations: read,
-		Description: "List the parts on each bike and on the shelf, with total km and services done on each. Include retired parts to see how long past ones lasted and why they came off."}, t.listParts)
+		Description: "List the parts on each bike and on the shelf, with total km, services done on each and how many km each service lasted. Include retired parts to see how long past ones lasted and why they came off."}, t.listParts)
 	addTool(s, &mcp.Tool{Name: "fit_part", Annotations: change,
 		Description: "Put a new, shelved or moved part on a bike. Any part of the same type already there comes off, with its km worked out."}, t.fitPart)
 	addTool(s, &mcp.Tool{Name: "fit_set", Annotations: edit,
@@ -437,9 +442,11 @@ func (t *tools) register(s *mcp.Server) {
 	addTool(s, &mcp.Tool{Name: "add_past_part", Annotations: add,
 		Description: "Record one finished stretch of a part on a bike. Give part_id to add it to a part already listed."}, t.addPastPart)
 	addTool(s, &mcp.Tool{Name: "update_part", Annotations: edit,
-		Description: "Change a part's name, brand, model, notes, weight, price, set or replacement reminder, or retire a shelved part. Omitted fields keep their value."}, t.updatePart)
+		Description: "Change a part's name, brand, model, notes, weight, price, seller, set or replacement reminder, or retire a shelved part. Omitted fields keep their value."}, t.updatePart)
 	addTool(s, &mcp.Tool{Name: "correct_use", Annotations: edit,
 		Description: "Correct the dates, km or reason of one stretch of a part on a bike."}, t.correctUse)
+	addTool(s, &mcp.Tool{Name: "merge_parts", Annotations: change,
+		Description: "Join entries that are really one part, such as a chain entered as new at every waxing. Their km, dates and services add up on the part that stays."}, t.mergeParts)
 	addTool(s, &mcp.Tool{Name: "delete_part", Annotations: edit,
 		Description: "Delete a part entered by mistake, with its history and the services logged on it. To stop using a part, retire it instead."}, t.deletePart)
 	addTool(s, &mcp.Tool{Name: "share_parts", Annotations: edit,

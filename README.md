@@ -71,7 +71,13 @@ A job can follow a part instead of the bike. Set waxing up that way and each cha
 
 To bring in a parts list from Strava, open the bike's page there, copy the table and paste it into the chat with "add these parts to Cyclokeeper".
 
-Every part gets a permanent number, such as #12, so two chains of the same model never get mixed up. Say why a part came off and what it cost, and later you can ask how long your tyres last.
+If you entered a "new" chain in Strava at every waxing, say so. The entries become one chain with its total km and a wax record, and you can ask how far each waxing lasted:
+
+> 2-w1 to 2-w9 are all chain 2, one entry for each wax. How many km do I get out of a wax?
+
+Lists like that often have two chains on the bike in the same week, which counts those km twice. Cyclokeeper points it out.
+
+Every part gets a permanent number, such as #12, so two chains of the same model never get mixed up. Note the price and the seller to remember what you paid and where to order it again. Say why a part came off, and later you can ask how long your tyres last.
 
 ### Quick top-ups and spares
 
@@ -129,7 +135,7 @@ In an assistant that can run scheduled tasks with your connectors, schedule this
 | `delete_service` | Removes a service logged by mistake |
 | `add_bike` | Adds a bike |
 | `update_bike` | Renames or retires a bike |
-| `list_parts` | Lists parts with their km and the services done on them |
+| `list_parts` | Lists parts with their km, the services done on them and how long each lasted |
 | `fit_part` | Puts a part on, taking off the one it replaces |
 | `fit_set` | Swaps a whole set, such as winter wheels |
 | `remove_part` | Takes a part off |
@@ -137,6 +143,7 @@ In an assistant that can run scheduled tasks with your connectors, schedule this
 | `add_past_part` | Records a part's earlier use |
 | `update_part` | Changes a part's details, set or replacement reminder |
 | `correct_use` | Corrects the dates or km of a part on a bike |
+| `merge_parts` | Joins entries that are really one part |
 | `delete_part` | Removes a part entered by mistake |
 | `share_parts` | Shares parts between two bikes, or a bike and a trainer |
 | `undo_last` | Takes back the latest change |

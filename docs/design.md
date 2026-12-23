@@ -35,6 +35,7 @@ Strava does have a parts list, but its connector doesn't expose it, so an assist
 - **One part of each type per bike**, with Strava's type names. Fitting one takes off the other, so there is no separate step to forget.
 - **A job can follow a part type.** It then counts the km of the part now fitted, against that part's own last service.
 - **Parts are shared by type.** A share says that one bike's chain, pedals or other types are also used on another bike. The part gets a second open use there, so both distances add up without recording each swap, and a new part of that type is shared without asking. An indoor trainer is just a bike that borrows a drivetrain. A real swap, such as wheels, is a set instead: its parts come off and go on together.
+- **Overlapping parts are a warning when recorded and an error when merged.** Imported lists often have them, and refusing the whole list would help nobody. A merged part with overlapping stretches would count km twice for good.
 - **A part's number identifies it**, not its name, brand or model, which repeat.
 - **A service is a visit with one or more pieces of work.** Each is a recurring job or one-off work with a title. Costs, who did it and advice belong to the visit; products and measurements to the work.
 - **A top-up postpones a job and never restarts it.** The limit is twice the interval, so quick fixes can't replace the real job for ever.
