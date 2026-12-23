@@ -31,7 +31,7 @@ printf '%s\n' '{"event":"open"}' '{"event":"keepalive"}' '{"event":"message","me
 	}
 	run := func(feed string, args ...string) (string, error) {
 		cmd := exec.CommandContext(t.Context(), filepath.Join(dir, "watch.sh"), args...) //nolint:gosec // a test folder
-		cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"), "WATCH_ONCE=1", "WATCH_WAIT=0", "UPDATE_ALERTS=", "UPDATE_FEED="+feed)
+		cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"), "WATCH_ONCE=1", "WATCH_WAIT=0", "MAIL_TO=", "UPDATE_FEED="+feed)
 		out, err := cmd.CombinedOutput()
 		return string(out), err
 	}
@@ -44,7 +44,7 @@ printf '%s\n' '{"event":"open"}' '{"event":"keepalive"}' '{"event":"message","me
 	}
 }
 
-func TestWatchAlerts(t *testing.T) {
+func TestWatchEmails(t *testing.T) {
 	if _, err := exec.LookPath("bash"); err != nil {
 		t.Skip("bash is not installed")
 	}
@@ -53,47 +53,68 @@ func TestWatchAlerts(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, c := range []struct {
-		name, update  string
-		runs, alerted int
+		name, event, update string
+		runs                int
+		mail                []string // in the email, or none is sent
 	}{
-		{"a version that does not work", "echo private log line; echo 0.5.0 is running again >&2; exit 2", 1, 1},
-		{"an error that stays", "echo could not download >&2; exit 1", 4, 1},
-		{"an error that passes", `[ "$(wc -l < "$FAKE/runs")" -ge 3 ] || exit 1`, 3, 0},
-		{"nothing to do", "exit 0", 1, 0},
+		{"updated", "message", "echo updated to 0.5.0", 1, []string{"Subject: Cyclokeeper updated\n", "updated to 0.5.0"}},
+		{"updated on connecting", "open", "echo updated to 0.5.0", 1, []string{"Subject: Cyclokeeper updated\n"}},
+		{"a version that does not work", "message", "echo migration 5 >&2; echo 0.4.0 is running again >&2; exit 2", 1, []string{"Subject: Cyclokeeper update failed\n", "migration 5\n0.4.0 is running again"}},
+		{"an error that stays", "message", "echo could not download >&2; exit 1", 4, []string{"update failed", "could not download"}},
+		{"an error that passes", "message", `[ "$(wc -l < "$FAKE/runs")" -ge 3 ] || exit 1; echo updated`, 3, []string{"Cyclokeeper updated"}},
+		{"nothing to install", "message", "exit 0", 1, []string{"nothing to install", "Installed: 0.4.0\n"}},
+		{"a version that failed before", "message", `echo 0.5.0 > "$1/.update-failed"`, 1, []string{"Installed: 0.4.0\n", "Version 0.5.0 did not work before"}},
+		{"nothing to install on connecting", "open", "exit 0", 1, nil},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			dir := t.TempDir()
 			for name, text := range map[string]string{
-				"watch.sh":  string(script),
-				"update.sh": "#!/bin/bash\necho run >> \"$FAKE/runs\"\n" + c.update + "\n",
+				"compose.yaml": "services:\n  cyclokeeper:\n    image: ghcr.io/borjaouterelo/cyclokeeper:0.4.0 # x\n",
+				"watch.sh":     string(script),
+				"update.sh":    "#!/bin/bash\necho run >> \"$FAKE/runs\"\n" + c.update + "\n",
 				"curl": `#!/bin/bash
 case "${@: -1}" in
-*/json) echo '{"event":"open"}' ;;
-*) echo "$*" >> "$FAKE/alerts" ;;
+*/json) echo '{"event":"` + c.event + `"}'; exit ;;
 esac
+echo "$*" >> "$FAKE/args"
+while [ $# -gt 0 ]; do
+	case $1 in
+	-T) cat "$2" >> "$FAKE/mail" ;;
+	-K) cat "$2" >> "$FAKE/login" ;;
+	esac
+	shift
+done
 `,
 			} {
 				if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o700); err != nil { //nolint:gosec // they must be executable
 					t.Fatal(err)
 				}
 			}
-			cmd := exec.CommandContext(t.Context(), filepath.Join(dir, "watch.sh"), "/srv/ck") //nolint:gosec // a test folder
-			cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"), "FAKE="+dir, "WATCH_ONCE=1", "WATCH_WAIT=0",
-				"UPDATE_FEED=https://feed.example/a", "UPDATE_ALERTS=https://feed.example/b")
+			cmd := exec.CommandContext(t.Context(), filepath.Join(dir, "watch.sh"), dir) //nolint:gosec // a test folder
+			cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"), "FAKE="+dir, "WATCH_ONCE=1", "WATCH_WAIT=0", "UPDATE_FEED=https://feed.example/a",
+				"MAIL_TO=rider@example.com", "MAIL_USER=nas@example.com", "MAIL_PASSWORD=not-a-real-one")
 			if out, err := cmd.CombinedOutput(); err != nil {
 				t.Fatalf("%v, %s", err, out)
 			}
-			lines := func(name string) string {
+			read := func(name string) string {
 				b, _ := os.ReadFile(filepath.Join(dir, name)) //nolint:gosec // a test folder
 				return string(b)
 			}
-			alerts := lines("alerts")
-			if strings.Count(lines("runs"), "\n") != c.runs || strings.Count(alerts, "https://feed.example/b\n") != c.alerted {
-				t.Errorf("runs %q, alerts %q", lines("runs"), alerts)
+			if got := strings.Count(read("runs"), "\n"); got != c.runs {
+				t.Errorf("%d runs", got)
 			}
-			if strings.Contains(alerts, "private") {
-				t.Errorf("the alert has more than the last line: %q", alerts)
+			mail, args := read("mail"), read("args")
+			if want := min(len(c.mail), 1); strings.Count(mail, "Subject:") != want {
+				t.Errorf("want %d emails, got %q", want, mail)
+			}
+			for _, part := range c.mail {
+				if !strings.Contains(mail, part) {
+					t.Errorf("no %q in %q", part, mail)
+				}
+			}
+			if strings.Contains(args, "not-a-real-one") || (c.mail != nil && read("login") != "user = \"nas@example.com:not-a-real-one\"\n") {
+				t.Errorf("args %q, login %q", args, read("login"))
 			}
 		})
 	}
