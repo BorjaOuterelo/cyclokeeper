@@ -151,6 +151,7 @@ In an assistant that can run scheduled tasks with your connectors, schedule this
 | Tool | What it does |
 |---|---|
 | `list_due` | Works out what is due from current readings |
+| `get_guide` | Gives the assistant the details on one topic: services, parts, wet rides or wax |
 | `list_jobs` | Lists bikes, jobs and intervals |
 | `log_service` | Records work done, from a quick top-up to a workshop visit |
 | `get_history` | Lists past services with work, measurements and costs |

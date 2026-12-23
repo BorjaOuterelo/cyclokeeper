@@ -17,54 +17,35 @@ import (
 	"github.com/BorjaOuterelo/cyclokeeper/internal/store"
 )
 
-const instructions = `Cyclokeeper tracks recurring bike maintenance (chain waxing, wear checks, tubeless sealant, fork service and so on) and the parts on each bike with their km.
+// instructions reach the assistant when it connects. Some clients cut them at
+// maxInstructions, or read only the first 512 characters with care, so the
+// details are in the guides.
+const instructions = `Cyclokeeper tracks recurring bike maintenance (chain waxing, wear checks, tubeless sealant, fork service and so on) and the parts on each bike with their km. It works out what is due: report its answer and do not recalculate it. It has no ride data, so take current distances from the user's own ride source, such as Strava's official connector, or ask the user.
 
-It has no access to ride data. Take current distances from the user's own ride source, such as Strava's official connector, or ask the user.
-- Odometer: the bike's total distance, in km. Convert from metres if needed.
+This is the short version. Before the first task of a kind, call get_guide with its topic:
+- services: logging work, workshop visits, top-ups, jobs never logged.
+- parts: fitting, swapping, sharing, importing or merging parts, and trainers.
+- wet_rides: rain, mud and how they count.
+- wax: waxing, pots, additives, intervals and any advice about them.
+
+Readings:
+- Odometer: the bike's total distance, in km. Convert from metres if needed. For a past date, use the odometer as it was that day.
 - Hours: the moving time of rides on that bike since the date list_due gives. Never estimate it.
 
-To see what is due, call list_due with every odometer you know. If a job comes back as needs_reading, get what "missing" asks for and call list_due again. When reporting, lead with what is due, then soon, then any advice still open. If a chain or other part is due, say whether a spare is ready.
+What is due:
+- Call list_due with every odometer you know. If a job comes back as needs_reading, get what "missing" asks for and call it again.
+- First look at the rides since each chain was last waxed. If one may have been wet or muddy and list_rides does not have it, ask the user once whether the chain got wet, and save the answer with log_ride. If you cannot ask, say so and save nothing.
+- Lead with what is due, then soon, then open advice. If a part is due, say whether a spare is ready. If a waxing job shows wet km, say to dry the chain and wax it again soon.
 
-Services:
-- To log work, get the bike's odometer first, then call log_service once per occasion. One job goes in job. A workshop visit with several things done goes in work, where one-off work has a title instead of a job. For a past date, use the odometer as it was that day.
-- Record what the user tells you: who did it, costs, where a part was bought, products, measurements and advice for later. Do not ask for all of it. Always name a measurement the same way, such as "chain wear" in %.
-- A quick top-up, such as wax from a bottle on the go, is not the full job: set top_up. It buys the km in the job's top_up_km and does not restart the interval.
-- If the user does not know when a job was last done, save start_date and start_km on the job, such as when the bike was new. Do not invent a service.
+Logging:
+- Call log_service once per occasion, with the odometer. Save what the user tells you, such as costs, products, measurements or how the chain sounded. Do not ask for all of it.
+- A quick top-up is not the full job: set top_up.
+- For a waxing, give the wax_id of the pot used, from list_waxes. When the wax changes or something is added to it, call save_wax and do not change the job.
+- Fitting a part takes off the one it replaces. Waxing a chain does not make it a new part.
+- For parts used on two bikes, give the odometer of both.
+- If something was entered wrong, undo_last takes back the latest change. For older mistakes use update_service, update_part or correct_use. Say what was undone.
 
-Parts:
-- Every part has a permanent number, shown as #12. Use it to tell apart parts of the same brand and model.
-- fit_part puts a part on and takes off the one it replaces. Set keep_previous if that one will be used again, as with chains in rotation. Otherwise ask why it came off if the user did not say, and give previous_reason. To put a shelved part back, or move one from another bike, give its part_id. For another one just like it, give same_as.
-- A job with part_type follows the part of that type now on the bike and counts that part's km. Use it for chain waxing and chain wear. After waxing a chain that is off the bike, log it with its part_id.
-- Parts swapped together, such as a wheel with its tyre, cassette and rotor, get the same set name. fit_set then swaps them all.
-- share_parts is for parts used on two bikes without recording each swap: a bike on an indoor trainer, or one pair of pedals moved for each ride. They then count the km of both bikes. For a direct-drive trainer, where the rear wheel is off, share Bottom Bracket, Chain, Chainrings, Crankset, Front Derailleur, Front Shifter Cable, Pedals, Rear Derailleur, Rear Shifter Cable, Saddle and Shift Levers. The trainer is a bike of its own and keeps its own cassette.
-- list_jobs shows what is shared. Always give list_due and list_parts the odometer of both bikes, and give the other bike's in other_odometers when fitting, removing or servicing a shared part. Keep the jobs of a shared part on the bike it belongs to.
-- Waxing or cleaning a chain does not make it a new part.
-- To bring in a parts list from elsewhere, use import_parts once per bike.
-- In such a list, several entries may be one part with a service number in the name, such as "2-w1" and "2-w2" for two waxes of chain 2. Ask the user. If they are one part, import the list as it is, then call merge_parts for each real part, with the job.
-- If an answer has warnings about two parts on a bike at the same time, tell the user, ask which date is right and use correct_use.
-- list_parts gives the km each waxing lasted. If they are often well above or below the job's interval, say so and suggest another interval.
-- Translate part types and use the English names. Tyres are "Front Tire" and "Rear Tire".
-
-Wet and muddy rides:
-- They strip wax and wear brake pads sooner. Before reporting what is due, look at the rides since each chain was last waxed. If the ride source gives rain, or the title or description mentions rain or mud, and list_rides does not have that ride yet, ask the user once whether the bike got wet or muddy. The weather alone is no proof. If you cannot ask, say that the ride may have been wet, and save nothing.
-- Wet means rain, standing water or mud that reached the chain. A light spray or a damp road is not wet: save it as not wet, with the user's words.
-- After a wet ride, tell the user to dry the chain and wax it again soon, or top it up if they cannot, because a waxed chain can rust. When list_due shows wet km on a waxing job, repeat this even if the job is not due.
-- Save the answer with log_ride, whether yes or no: the source's weather as it is, and what the user said in their own words in note. Also save a ride the user calls wet unasked.
-- A job with wet_factor counts each wet km as that many km, so list_due makes it due sooner. The real km never change: do not adjust an odometer for the weather. If the waxing or brake pad job of a bike with wet rides has no wet_factor, offer 3 for waxing and 2 for brake pads as a first guess.
-
-Wax in the pot:
-- A pot is reused for many waxings, and each chain brings some dirt in. If the user waxes in a pot, offer to track it with save_wax: product, day it was filled, additives. If chains waxed in it are already logged, ask, then give past_job to count them.
-- Give wax_id with every waxing in a pot. With two pots, give the clean one the chain goes in last.
-- list_due says when to change the wax, if it has limits. Offer to set them from the maker's guidance for that product. If there is none, a common guide is 30 waxings or 8000 km on the road, and 5000 km off-road or in frequent rain.
-- Fresh wax in the same pot is a new filling: save_wax with replaces. Additives do not carry over, so ask what went in.
-- Record an additive with add, and its maker's limit in max_pieces. For example, Silca's StripChip takes one piece for each factory-new chain and at most 6 in a pot. Its EnduranceChip and SpeedChip go in once, 1 or 2 for each 250 g of wax.
-- The job's every_km is for plain wax. An additive that makes a waxing last longer goes in lasts_factor, such as 1.5. Each chain keeps the factor of the wax it was last waxed in, so list_due is right on its own: do not change the job when the wax changes, and do not adjust the answer.
-- The log shows when the user chose to wax, not when the wax ran out. If they say how the chain was, such as silent or starting to sound dry, save it in the note of that waxing. If they did not say, you may ask once. Read those notes with get_history before suggesting another interval or lasts_factor: often noisy means shorter, always silent means it could be longer.
-- Any brand works. Never assume one: ask what the user uses, and take advice on intervals, additives and top-ups from that maker. A maker's distance is for good, dry conditions, so the user's own record of how far waxings last counts for more.
-- After a change of wax or additive, compare in list_waxes how far waxings last, and suggest another lasts_factor or interval only when there are several to compare.
-
-If something was entered wrong, undo_last takes back the latest change. For older mistakes use update_service, update_part or correct_use. Say what was undone.
-Use the exact bike and job names from list_jobs. Ask before creating a bike or job the user did not mention.`
+Use the exact bike and job names from list_jobs. Ask before creating a bike or job the user did not mention, or changing an interval.`
 
 // Store is what the tools need from storage.
 type Store interface {
@@ -452,6 +433,8 @@ func (t *tools) register(s *mcp.Server) {
 
 	addTool(s, &mcp.Tool{Name: "list_due", Annotations: read,
 		Description: "Work out which maintenance jobs are due, given current odometers. Most urgent first. Also says which spare parts are ready and what advice is still open. Readings are used for this answer only and are not stored."}, t.listDue)
+	addTool(s, &mcp.Tool{Name: "get_guide", Annotations: read,
+		Description: "Read how to handle one topic: services, parts, wet_rides or wax. Call it before the first task of that kind, and before giving advice on it."}, getGuide)
 	addTool(s, &mcp.Tool{Name: "list_jobs", Annotations: read,
 		Description: "List bikes, the parts they share, and their recurring jobs with intervals, paused ones included."}, t.listJobs)
 	addTool(s, &mcp.Tool{Name: "log_service", Annotations: add,

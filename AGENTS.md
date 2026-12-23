@@ -15,7 +15,7 @@ CYCLOKEEPER_KEY=$(openssl rand -hex 32) go run ./cmd/cyclokeeper
 
 - `internal/maintenance`: the rules for what is due and how km add up. No I/O. Put logic here first.
 - `internal/store`: SQLite. Enforces what may be saved.
-- `internal/server`: MCP tools and the key check. Thin. The `instructions` text in `tools.go` and the `jsonschema` tags are what the assistant reads, so treat them as part of the interface.
+- `internal/server`: MCP tools and the key check. Thin. The `instructions` text in `tools.go`, the guides in `guides/` and the `jsonschema` tags are what the assistant reads, so treat them as part of the interface. Instructions must stay short: details go in a guide.
 - `cmd/cyclokeeper`: settings and startup.
 
 ## Rules
