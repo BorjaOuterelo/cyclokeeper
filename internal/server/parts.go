@@ -138,6 +138,9 @@ type partOut struct {
 	Model          string           `json:"model,omitempty"`
 	Where          string           `json:"where" jsonschema:"the bike it is on, shelf or retired"`
 	TotalKm        *float64         `json:"total_km,omitempty" jsonschema:"missing if the odometer of a bike it is used on was not given"`
+	Missing        []string         `json:"missing,omitempty" jsonschema:"what total_km still needs"`
+	LastKnownKm    *float64         `json:"last_known_km,omitempty" jsonschema:"only when total_km is missing: its km by the last odometers logged, without the rides since"`
+	LastKnownFrom  []string         `json:"last_known_from,omitempty" jsonschema:"the odometers and dates behind last_known_km"`
 	ReplaceAfterKm float64          `json:"replace_after_km,omitempty"`
 	WeightKg       float64          `json:"weight_kg,omitempty"`
 	Price          *float64         `json:"price,omitempty"`
@@ -184,12 +187,13 @@ func dateString(t *time.Time) string {
 
 type listPartsIn struct {
 	Bike           string       `json:"bike,omitempty" jsonschema:"only parts that are or were on this bike"`
-	Odometers      []odometerIn `json:"odometers,omitempty" jsonschema:"current total km of each bike, to work out the km of fitted parts"`
+	Odometers      []odometerIn `json:"odometers,omitempty" jsonschema:"current total km of each bike, to work out the km of fitted parts; get them from the user's ride source first, such as Strava's connector"`
 	IncludeRetired bool         `json:"include_retired,omitempty" jsonschema:"also list retired parts"`
 }
 
 type listPartsOut struct {
 	Parts    []partOut `json:"parts"`
+	NextStep string    `json:"next_step,omitempty" jsonschema:"what to do before answering about km"`
 	Warnings []string  `json:"warnings,omitempty" jsonschema:"mistakes in the dates; tell the user and offer to correct them"`
 }
 
@@ -239,7 +243,12 @@ func (t *tools) listParts(ctx context.Context, _ *mcp.CallToolRequest, in listPa
 	if err != nil {
 		return nil, out, err
 	}
+	visits, err := t.store.History(ctx, store.VisitFilter{})
+	if err != nil {
+		return nil, out, err
+	}
 	var listed []maintenance.Part
+	var unread []string
 	for _, p := range parts {
 		if p.Retired && !in.IncludeRetired {
 			continue
@@ -249,8 +258,22 @@ func (t *tools) listParts(ctx context.Context, _ *mcp.CallToolRequest, in listPa
 		}
 		o := toPartOut(p, odometers)
 		o.Services = summarise(services, p.ID, o.TotalKm)
+		if _, err := p.Km(odometers); err != nil {
+			o.Missing = strings.Split(err.Error(), "\n")
+			for _, u := range p.Uses {
+				if u.DistanceKm == nil && odometers.Get(u.Bike) == nil && !slices.Contains(unread, u.Bike) {
+					unread = append(unread, u.Bike)
+				}
+			}
+			o.LastKnownKm, o.LastKnownFrom = lastKnown(p, odometers, visits, parts)
+		}
 		out.Parts = append(out.Parts, o)
 		listed = append(listed, p)
+	}
+	if len(unread) > 0 {
+		slices.Sort(unread)
+		out.NextStep = "For the missing km, get the current odometer of " + strings.Join(unread, ", ") +
+			" from the user's ride source, such as Strava's official connector, and call list_parts again. If you have no such source, give last_known_km with its dates, say that it leaves out the rides since, and offer to work it out from today's odometer."
 	}
 	for _, o := range maintenance.Overlaps(listed) {
 		if in.Bike == "" || key(o.Bike) == key(in.Bike) {
@@ -258,6 +281,38 @@ func (t *tools) listParts(ctx context.Context, _ *mcp.CallToolRequest, in listPa
 		}
 	}
 	return nil, out, nil
+}
+
+// lastKnown works out a part's km with the last logged odometer of each bike
+// whose current one was not given.
+func lastKnown(p maintenance.Part, given maintenance.Odometers, visits []maintenance.Visit, parts []maintenance.Part) (*float64, []string) {
+	odometers := maintenance.Odometers{}
+	var from []string
+	for _, u := range p.Uses {
+		if u.DistanceKm != nil {
+			continue
+		}
+		if now := given.Get(u.Bike); now != nil {
+			odometers.Set(u.Bike, *now)
+			from = append(from, fmt.Sprintf("%s at %.1f km, as given now", u.Bike, *now))
+			continue
+		}
+		last := maintenance.LastLogged(u.Bike, visits, parts)
+		if last == nil {
+			return nil, nil
+		}
+		day := "an unknown date"
+		if last.On != nil {
+			day = dateString(last.On)
+		}
+		odometers.Set(u.Bike, last.Km)
+		from = append(from, fmt.Sprintf("%s at %.1f km on %s", u.Bike, last.Km, day))
+	}
+	km, err := p.Km(odometers)
+	if err != nil {
+		return nil, nil
+	}
+	return round(km), from
 }
 
 // summarise counts each job done on a part, without top-ups. services must be

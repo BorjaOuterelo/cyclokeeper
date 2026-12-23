@@ -160,7 +160,7 @@ In an assistant that can run scheduled tasks with your connectors, schedule this
 | `delete_service` | Removes a service logged by mistake |
 | `add_bike` | Adds a bike |
 | `update_bike` | Renames or retires a bike |
-| `list_parts` | Lists parts with their km, the services done on them and how long each lasted |
+| `list_parts` | Lists parts with their km, the services done on them and how long each lasted. Without a current odometer, it gives the km by the last one logged |
 | `fit_part` | Puts a part on, taking off the one it replaces |
 | `fit_set` | Swaps a whole set, such as winter wheels |
 | `remove_part` | Takes a part off |

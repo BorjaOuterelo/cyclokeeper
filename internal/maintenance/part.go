@@ -243,3 +243,36 @@ func Spare(j Job, p Part, last *PartService) string {
 	}
 	return fmt.Sprintf("%s is on the shelf but not ready: %.0f km since %q was last done", p.Label(), since, j.Name)
 }
+
+// Logged is an odometer reading kept with a service or a fitted part.
+type Logged struct {
+	Km float64
+	On *time.Time // nil if the date is unknown
+}
+
+// LastLogged finds the highest reading kept for a bike, which is its latest. It
+// returns nil if there is none.
+func LastLogged(bike string, visits []Visit, parts []Part) *Logged {
+	var last *Logged
+	add := func(on string, km *float64, day *time.Time) {
+		if km == nil || odometerKey(on) != odometerKey(bike) {
+			return
+		}
+		later := last == nil || *km > last.Km
+		if !later && *km == last.Km && day != nil {
+			later = last.On == nil || day.After(*last.On)
+		}
+		if later {
+			last = &Logged{Km: *km, On: day}
+		}
+	}
+	for _, v := range visits {
+		add(v.Bike, v.OdometerKm, &v.DoneOn)
+	}
+	for _, p := range parts {
+		for _, u := range p.Uses {
+			add(u.Bike, u.FittedKm, u.FittedOn)
+		}
+	}
+	return last
+}

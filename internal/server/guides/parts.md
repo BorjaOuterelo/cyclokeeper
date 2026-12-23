@@ -6,6 +6,7 @@
 - Parts swapped together, such as a wheel with its tyre, cassette and rotor, get the same set name. fit_set then swaps them all.
 - share_parts is for parts used on two bikes without recording each swap: a bike on an indoor trainer, or one pair of pedals moved for each ride. They then count the km of both bikes. For a direct-drive trainer, where the rear wheel is off, share Bottom Bracket, Chain, Chainrings, Crankset, Front Derailleur, Front Shifter Cable, Pedals, Rear Derailleur, Rear Shifter Cable, Saddle and Shift Levers. The trainer is a bike of its own and keeps its own cassette.
 - list_jobs shows what is shared. Always give list_due and list_parts the odometer of both bikes, and give the other bike's in other_odometers when fitting, removing or servicing a shared part. Keep the jobs of a shared part on the bike it belongs to.
+- To tell the km of a part, read the odometer of every bike it is on from the ride source and give them to list_parts. For a shared part that is both bikes. Without a ride source, give last_known_km with the dates in last_known_from, and say that it leaves out the rides since.
 - Waxing or cleaning a chain does not make it a new part.
 - To bring in a parts list from elsewhere, use import_parts once per bike.
 - In such a list, several entries may be one part with a service number in the name, such as "2-w1" and "2-w2" for two waxes of chain 2. Ask the user. If they are one part, import the list as it is, then call merge_parts for each real part, with the job.
