@@ -37,6 +37,7 @@ type updateBikeIn struct {
 	Price    *float64 `json:"price,omitempty"`
 	Seller   *string  `json:"seller,omitempty" jsonschema:"where it was bought"`
 	Notes    *string  `json:"notes,omitempty" jsonschema:"anything worth knowing, such as colour, tyre pressures or bike fit; replaces the old notes"`
+	Clear    []string `json:"clear,omitempty" jsonschema:"fields to empty: bought_on, price"`
 }
 
 func (t *tools) updateBike(ctx context.Context, _ *mcp.CallToolRequest, in updateBikeIn) (*mcp.CallToolResult, listJobsOut, error) {
@@ -46,7 +47,7 @@ func (t *tools) updateBike(ctx context.Context, _ *mcp.CallToolRequest, in updat
 	}
 	if err := t.store.UpdateBike(ctx, in.Bike, store.BikeChange{
 		NewName: in.NewName, Retired: in.Retired, Kind: in.Kind, Brand: in.Brand, Model: in.Model, Year: in.Year, Size: in.Size,
-		WeightKg: in.WeightKg, BoughtOn: bought, Price: in.Price, Seller: in.Seller, Notes: in.Notes,
+		WeightKg: in.WeightKg, BoughtOn: bought, Price: in.Price, Seller: in.Seller, Notes: in.Notes, Clear: in.Clear,
 	}); err != nil {
 		return nil, listJobsOut{}, err
 	}
@@ -113,6 +114,7 @@ type showBikeOut struct {
 	Years        []yearOut     `json:"years,omitempty"`
 	Diary        []entryOut    `json:"diary" jsonschema:"what happened to it, newest first"`
 	More         int           `json:"more,omitempty" jsonschema:"how many older entries were left out"`
+	Warnings     []string      `json:"warnings,omitempty" jsonschema:"odometers in the log that contradict each other; tell the user and offer to correct the wrong one"`
 }
 
 func (t *tools) showBike(ctx context.Context, _ *mcp.CallToolRequest, in showBikeIn) (*mcp.CallToolResult, showBikeOut, error) {
@@ -139,15 +141,16 @@ func (t *tools) showBike(ctx context.Context, _ *mcp.CallToolRequest, in showBik
 	if err != nil {
 		return nil, out, err
 	}
-	readings, err := t.store.Odometers(ctx, b.Name, nil)
+	known, err := t.known(ctx, nil, bikes)
 	if err != nil {
 		return nil, out, err
 	}
-	known, err := t.known(ctx, nil, bikes, parts, t.now())
-	if err != nil {
-		return nil, out, err
+	for _, c := range maintenance.Clashes(known.log) {
+		if c.After.Bike == b.Name {
+			out.Warnings = append(out.Warnings, c.String())
+		}
 	}
-	if last := maintenance.LastLogged(b.Name, readings, visits, parts); last != nil {
+	if last := maintenance.LastLogged(b.Name, known.log); last != nil {
 		out.OdometerKm, out.OdometerDate = round(last.Km), dateString(last.On)
 	}
 	for _, p := range parts {
@@ -179,7 +182,7 @@ func (t *tools) showBike(ctx context.Context, _ *mcp.CallToolRequest, in showBik
 			out.Advice = append(out.Advice, a)
 		}
 	}
-	for _, y := range maintenance.Years(b.Name, readings, visits, parts) {
+	for _, y := range maintenance.Years(b.Name, known.log, visits) {
 		o := yearOut{Year: y.Year, KmFrom: dateString(y.From), KmTo: dateString(y.To), Services: y.Services, Cost: y.Cost}
 		if y.Km != nil {
 			o.Km = round(*y.Km)

@@ -1,8 +1,11 @@
 package maintenance
 
 import (
+	"cmp"
 	"errors"
+	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"time"
 )
@@ -83,4 +86,29 @@ func (v *Visit) Check() error {
 	}
 	v.Cost = &sum
 	return nil
+}
+
+// Repeats names the work of a visit that another one on the same bike and day
+// has too. It may have been logged twice, which spoils costs and statistics.
+func (v Visit) Repeats(others []Visit) []string {
+	var out []string
+	for _, w := range v.Work {
+		for _, o := range others {
+			if o.ID != v.ID && o.Bike == v.Bike && o.DoneOn.Equal(v.DoneOn) && slices.ContainsFunc(o.Work, w.same) {
+				out = append(out, fmt.Sprintf("%s was already logged for %s, as service %d", cmp.Or(w.Job, w.Title), v.DoneOn.Format(DateLayout), o.ID))
+			}
+		}
+	}
+	return out
+}
+
+func (w Work) same(o Work) bool {
+	part := func(id *int64) int64 {
+		if id == nil {
+			return 0
+		}
+		return *id
+	}
+	title := func(w Work) string { return strings.ToLower(strings.TrimSpace(w.Title)) }
+	return strings.EqualFold(w.Job, o.Job) && title(w) == title(o) && w.TopUp == o.TopUp && part(w.PartID) == part(o.PartID)
 }

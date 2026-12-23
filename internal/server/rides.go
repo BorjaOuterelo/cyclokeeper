@@ -3,12 +3,10 @@ package server
 import (
 	"context"
 	"fmt"
-	"slices"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/BorjaOuterelo/cyclokeeper/internal/maintenance"
-	"github.com/BorjaOuterelo/cyclokeeper/internal/store"
 )
 
 type weather struct {
@@ -121,8 +119,10 @@ func (t *tools) listRides(ctx context.Context, _ *mcp.CallToolRequest, in listRi
 	if err != nil {
 		return nil, out, err
 	}
-	if in.Bike != "" && !slices.ContainsFunc(bikes, func(b store.Bike) bool { return key(b.Name) == key(in.Bike) }) {
-		return nil, out, fmt.Errorf("bike %q: %w", in.Bike, store.ErrNotFound)
+	if in.Bike != "" {
+		if _, err := readOdometers([]odometerIn{{Bike: in.Bike}}, bikes); err != nil {
+			return nil, out, err
+		}
 	}
 	rides, err := t.store.Rides(ctx, in.Bike, since)
 	limit := in.Limit

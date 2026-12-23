@@ -19,7 +19,7 @@ func (s *Store) LogVisit(ctx context.Context, v maintenance.Visit, others mainte
 	if err := v.Check(); err != nil {
 		return out, err
 	}
-	err = s.inTx(ctx, "log service on "+v.Bike, func(tx *sql.Tx) (err error) {
+	err = s.inOdometerTx(ctx, "log service on "+v.Bike, func(tx *sql.Tx) (err error) {
 		out, err = addVisit(ctx, tx, v, others)
 		return err
 	})
@@ -56,11 +56,12 @@ type VisitChange struct {
 	AdviceDone                  *bool
 	Work                        []maintenance.Work
 	Others                      maintenance.Odometers
+	Clear                       []string // fields to empty: odometer_km, cost, labour_cost, parts_cost
 }
 
 // UpdateVisit corrects a visit.
 func (s *Store) UpdateVisit(ctx context.Context, id int64, c VisitChange) (out maintenance.Visit, err error) {
-	err = s.inTx(ctx, fmt.Sprintf("update service %d", id), func(tx *sql.Tx) error {
+	err = s.inOdometerTx(ctx, fmt.Sprintf("update service %d", id), func(tx *sql.Tx) error {
 		v, err := oneVisit(ctx, tx, id)
 		if err != nil {
 			return err
@@ -69,8 +70,22 @@ func (s *Store) UpdateVisit(ctx context.Context, id int64, c VisitChange) (out m
 		if c.OdometerKm != nil && c.Work == nil && onPart {
 			return errors.New("the km of the part depend on the odometer, so give the work again too")
 		}
+		if slices.Contains(c.Clear, "odometer_km") && c.Work == nil {
+			if err := odometerNotNeeded(ctx, tx, v); err != nil {
+				return err
+			}
+		}
+		// The total is added up again when one half of it changes.
+		if err := clearFields(c.Clear, map[string]func(){
+			"odometer_km": func() { v.OdometerKm = nil },
+			"cost":        func() { v.Cost = nil },
+			"labour_cost": func() { v.LabourCost, v.Cost = nil, nil },
+			"parts_cost":  func() { v.PartsCost, v.Cost = nil, nil },
+		}); err != nil {
+			return err
+		}
 		if c.LabourCost != nil || c.PartsCost != nil {
-			v.Cost = nil // added up again
+			v.Cost = nil
 		}
 		set(&v.DoneOn, c.DoneOn)
 		set(&v.DoneBy, c.DoneBy)
@@ -116,6 +131,23 @@ func (s *Store) UpdateVisit(ctx context.Context, id int64, c VisitChange) (out m
 		return err
 	})
 	return out, err
+}
+
+func odometerNotNeeded(ctx context.Context, tx *sql.Tx, v maintenance.Visit) error {
+	for _, w := range v.Work {
+		if w.PartID != nil {
+			return fmt.Errorf("the km of %s were worked out from the odometer, so give the right one instead, with the work again", w.Part)
+		}
+		if w.Job == "" {
+			continue
+		}
+		if j, err := findJob(ctx, tx, v.Bike, w.Job); err != nil {
+			return err
+		} else if j.EveryKm > 0 {
+			return fmt.Errorf("%q counts km, so the odometer is needed; give the right one instead", j.Name)
+		}
+	}
+	return nil
 }
 
 // DeleteVisit removes a visit and returns what it was.
@@ -298,17 +330,45 @@ type VisitFilter struct {
 	Limit      int
 }
 
-// History lists visits, newest first.
-func (s *Store) History(ctx context.Context, f VisitFilter) ([]maintenance.Visit, error) {
+// History lists visits, newest first. It fails on a name that does not exist: no
+// answer would look as if the job was never done.
+func (s *Store) History(ctx context.Context, f VisitFilter) (out []maintenance.Visit, err error) {
+	err = s.inPlainTx(ctx, func(tx *sql.Tx) error {
+		if f.Bike = strings.TrimSpace(f.Bike); f.Bike != "" {
+			if _, _, err := findBike(ctx, tx, f.Bike); err != nil {
+				return err
+			}
+		}
+		if f.Job = strings.TrimSpace(f.Job); f.Job != "" {
+			found, err := collect(ctx, tx, scanJob, selectJobs+"WHERE (? = '' OR b.name = ?) AND j.name = ?", f.Bike, f.Bike, f.Job)
+			if err != nil {
+				return err
+			}
+			if len(found) == 0 {
+				return unknownJob(ctx, tx, f.Bike, f.Job)
+			}
+		}
+		if f.PartID != 0 {
+			if _, err := onePart(ctx, tx, f.PartID); err != nil {
+				return err
+			}
+		}
+		out, err = history(ctx, tx, f)
+		return err
+	})
+	return out, err
+}
+
+func history(ctx context.Context, q querier, f VisitFilter) ([]maintenance.Visit, error) {
 	if f.Limit <= 0 {
 		f.Limit = -1
 	}
-	return loadVisits(ctx, s.db, `WHERE (? = '' OR b.name = ?)
+	return loadVisits(ctx, q, `WHERE (? = '' OR b.name = ?)
 		AND (? = '' OR EXISTS (SELECT 1 FROM work w JOIN jobs j ON j.id = w.job_id WHERE w.visit_id = v.id AND j.name = ?))
 		AND (? = 0 OR EXISTS (SELECT 1 FROM work w WHERE w.visit_id = v.id AND w.part_id = ?))
 		AND (NOT ? OR (v.advice <> '' AND NOT v.advice_done AND NOT b.retired))
 		ORDER BY v.done_on DESC, v.id DESC LIMIT ?`,
-		strings.TrimSpace(f.Bike), strings.TrimSpace(f.Bike), strings.TrimSpace(f.Job), strings.TrimSpace(f.Job), f.PartID, f.PartID, f.OpenAdvice, f.Limit)
+		f.Bike, f.Bike, f.Job, f.Job, f.PartID, f.PartID, f.OpenAdvice, f.Limit)
 }
 
 func oneVisit(ctx context.Context, q querier, id int64) (maintenance.Visit, error) {

@@ -83,10 +83,11 @@ func partJobDue(j maintenance.Job, parts []maintenance.Part, records map[partJob
 		d.LastDone = rec.last.DoneOn.Format(maintenance.DateLayout)
 	}
 	var old []maintenance.Logged
+	var doubts []string
 	if j.EveryKm > 0 {
-		old = known.oldOf(bikesNow(parts[i])...)
+		old, doubts = known.oldOf(bikesNow(parts[i])...), known.doubtsOf(bikesNow(parts[i])...)
 	}
-	r := maintenance.EvaluatePart(j, parts[i], rec.last, rec.topUp, rides, known.all, today).WithOld(old, today)
+	r := maintenance.EvaluatePart(j, parts[i], rec.last, rec.topUp, rides, known.all, today).WithOld(old, today).WithDoubts(doubts)
 	d.AsOf = asOf(old)
 	d.Status, d.Usage, d.Missing = string(r.Status), r.Usage, r.Missing
 	for _, p := range parts {
@@ -94,7 +95,7 @@ func partJobDue(j maintenance.Job, parts []maintenance.Part, records map[partJob
 		if fitted || p.Retired || p.Type != j.PartType || !slices.ContainsFunc(p.Uses, func(u maintenance.Use) bool { return u.Bike == j.Bike }) {
 			continue
 		}
-		d.Spares = append(d.Spares, maintenance.Spare(j, p, records[partJob{p.ID, key(j.Name)}].last))
+		d.Spares = append(d.Spares, maintenance.Spare(j, p, records[partJob{p.ID, key(j.Name)}].last, today))
 	}
 	return d
 }
@@ -109,7 +110,7 @@ func replacementsDue(parts []maintenance.Part, retired map[string]bool, known kn
 		}
 		job := maintenance.Job{Bike: u.Bike, Name: "Replace " + strings.ToLower(p.Type), EveryKm: p.ReplaceKm}
 		old := known.oldOf(bikesNow(p)...)
-		r := maintenance.EvaluatePart(job, p, nil, nil, nil, known.all, today).WithOld(old, today)
+		r := maintenance.EvaluatePart(job, p, nil, nil, nil, known.all, today).WithOld(old, today).WithDoubts(known.doubtsOf(bikesNow(p)...))
 		out = append(out, dueOut{Bike: u.Bike, Job: job.Name, Part: p.Label(), Status: string(r.Status), Usage: r.Usage, AsOf: asOf(old), Missing: r.Missing, Notes: p.Notes})
 	}
 	return out
@@ -200,7 +201,7 @@ type listPartsIn struct {
 type listPartsOut struct {
 	Parts    []partOut `json:"parts"`
 	NextStep string    `json:"next_step,omitempty" jsonschema:"what to do before answering about km"`
-	Warnings []string  `json:"warnings,omitempty" jsonschema:"mistakes in the dates; tell the user and offer to correct them"`
+	Warnings []string  `json:"warnings,omitempty" jsonschema:"mistakes in the dates or odometers; tell the user and offer to correct them"`
 }
 
 type checkedPartOut struct {
@@ -249,7 +250,7 @@ func (t *tools) listParts(ctx context.Context, _ *mcp.CallToolRequest, in listPa
 	if err != nil {
 		return nil, out, err
 	}
-	known, err := t.known(ctx, given, bikes, parts, t.now())
+	known, err := t.known(ctx, given, bikes)
 	if err != nil {
 		return nil, out, err
 	}
@@ -366,7 +367,7 @@ func (d partDetails) change() store.PartChange {
 
 type fitPartIn struct {
 	Bike         string       `json:"bike" jsonschema:"bike name from list_jobs"`
-	OdometerKm   float64      `json:"odometer_km" jsonschema:"total km on the bike when the part was fitted; 0 if it came with the bike"`
+	OdometerKm   float64      `json:"odometer_km" jsonschema:"total km on the bike when the part was fitted; for one that came with the bike, 0 with date_unknown"`
 	Others       []odometerIn `json:"other_odometers,omitempty" jsonschema:"total km at that moment of the bikes that share this type of part, as list_jobs shows, and of the bike the part comes from if it moves"`
 	PartID       int64        `json:"part_id,omitempty" jsonschema:"a part from list_parts, on the shelf or on another bike; omit for a new part"`
 	SameAs       int64        `json:"same_as,omitempty" jsonschema:"for a new part just like another: that part's id, to copy its type, brand, model, weight and reminder"`
@@ -555,8 +556,13 @@ func (t *tools) importParts(ctx context.Context, _ *mcp.CallToolRequest, in impo
 	for _, p := range parts {
 		ids = append(ids, p.ID)
 	}
-	warnings, err := t.overlaps(ctx, ids...)
-	return nil, listPartsOut{Parts: toPartsOut(parts, others), Warnings: warnings}, err
+	out := listPartsOut{Parts: toPartsOut(parts, others)}
+	if out.Warnings, err = t.overlaps(ctx, ids...); err != nil {
+		return nil, out, err
+	}
+	log, err := t.store.KnownOdometers(ctx)
+	out.Warnings = append(out.Warnings, clashTexts(maintenance.ClashesWith(maintenance.Known(nil, nil, parts, nil), log))...)
+	return nil, out, err
 }
 
 type correctUseIn struct {
@@ -567,10 +573,11 @@ type correctUseIn struct {
 	RemovedOn  string   `json:"removed_on,omitempty" jsonschema:"YYYY-MM-DD; only for a finished stretch"`
 	DistanceKm *float64 `json:"distance_km,omitempty" jsonschema:"km done in the stretch; only for a finished one"`
 	Reason     *string  `json:"reason,omitempty" jsonschema:"why it came off: worn, damaged, swapped, upgraded, sold or other"`
+	Clear      []string `json:"clear,omitempty" jsonschema:"dates to empty because nobody knows them: fitted_on, removed_on"`
 }
 
 func (t *tools) correctUse(ctx context.Context, _ *mcp.CallToolRequest, in correctUseIn) (*mcp.CallToolResult, checkedPartOut, error) {
-	c := store.UseChange{FittedKm: in.FittedKm, DistanceKm: in.DistanceKm, Reason: in.Reason}
+	c := store.UseChange{FittedKm: in.FittedKm, DistanceKm: in.DistanceKm, Reason: in.Reason, Clear: in.Clear}
 	var err error
 	if c.FittedOn, err = t.optionalDate(in.FittedOn); err != nil {
 		return nil, checkedPartOut{}, err
@@ -589,11 +596,12 @@ type updatePartIn struct {
 	PartID  int64 `json:"part_id" jsonschema:"id from list_parts"`
 	Retired *bool `json:"retired,omitempty" jsonschema:"true if a shelved part will not be used again"`
 	partDetails
+	Clear []string `json:"clear,omitempty" jsonschema:"fields to empty: price"`
 }
 
 func (t *tools) updatePart(ctx context.Context, _ *mcp.CallToolRequest, in updatePartIn) (*mcp.CallToolResult, partOut, error) {
 	c := in.change()
-	c.Retired = in.Retired
+	c.Retired, c.Clear = in.Retired, in.Clear
 	p, err := t.store.UpdatePart(ctx, in.PartID, c)
 	return nil, toPartOut(p, nil), err
 }

@@ -103,16 +103,33 @@ func TestSpare(t *testing.T) {
 	wax := Job{Name: "Wax chain", EveryKm: 300}
 	c := chain()
 	c.ID, c.Uses = 3, c.Uses[:1]
+	today := day("2026-05-01")
 	for want, last := range map[string]*PartService{
 		"Chain 1 #3 is on the shelf, ready to fit":                                          {PartKm: 200},
 		"Chain 1 #3 is on the shelf but not ready: 50 km since \"Wax chain\" was last done": {PartKm: 150},
 	} {
-		if got := Spare(wax, c, last); got != want {
+		if got := Spare(wax, c, last, today); got != want {
 			t.Errorf("got %q, want %q", got, want)
 		}
 	}
-	if got := Spare(wax, Part{Type: "Chain"}, nil); got != "Chain is on the shelf, ready to fit" {
+	if got := Spare(wax, Part{Type: "Chain"}, nil, today); got != "Chain is on the shelf, ready to fit" {
 		t.Errorf("new chain: %q", got)
+	}
+
+	// Sealant dries on the shelf, and riding does not use it up.
+	sealant := Job{Name: "Sealant", EveryDays: 90}
+	tire := Part{Type: "Rear Tire", ID: 4, Uses: []Use{{Bike: "Road", FittedOn: d("2025-10-01"), RemovedOn: d("2025-12-01"), DistanceKm: p(800)}}}
+	for name, tt := range map[string]struct {
+		last *PartService
+		want string
+	}{
+		"dried out":  {&PartService{DoneOn: day("2025-10-01")}, `Rear Tire #4 is on the shelf but not ready: 212 of 90 days since "Sealant" was last done`},
+		"fresh":      {&PartService{DoneOn: day("2026-04-01")}, "Rear Tire #4 is on the shelf, ready to fit"},
+		"never done": {nil, `Rear Tire #4 is on the shelf but not ready: "Sealant" was never logged on it`},
+	} {
+		if got := Spare(sealant, tire, tt.last, today); got != tt.want {
+			t.Errorf("%s: got %q, want %q", name, got, tt.want)
+		}
 	}
 }
 
@@ -122,26 +139,5 @@ func TestParseReason(t *testing.T) {
 	}
 	if _, err := ParseReason("bored"); err == nil {
 		t.Error("want an error")
-	}
-}
-
-func TestLastLogged(t *testing.T) {
-	day := func(d int) *time.Time { v := time.Date(2026, 3, d, 0, 0, 0, 0, time.UTC); return &v }
-	km := func(v float64) *float64 { return &v }
-	visits := []Visit{
-		{Bike: "Road", DoneOn: *day(9), OdometerKm: km(900)},
-		{Bike: "road ", DoneOn: *day(5), OdometerKm: km(700)},
-		{Bike: "Road", DoneOn: *day(20)}, // no reading
-		{Bike: "Gravel", DoneOn: *day(21), OdometerKm: km(5000)},
-	}
-	if got := LastLogged("Road", nil, visits, nil); got == nil || got.Km != 900 || !got.On.Equal(*day(9)) {
-		t.Errorf("from services: %+v", got)
-	}
-	parts := []Part{{Uses: []Use{{Bike: "Road", FittedKm: km(950)}, {Bike: "Road", FittedKm: km(950), FittedOn: day(12)}, {Bike: "Road", DistanceKm: km(40)}}}}
-	if got := LastLogged("Road", nil, visits, parts); got == nil || got.Km != 950 || got.On == nil || !got.On.Equal(*day(12)) {
-		t.Errorf("from parts: %+v", got)
-	}
-	if got := LastLogged("Turbo", nil, visits, parts); got != nil {
-		t.Errorf("no readings: %+v", got)
 	}
 }

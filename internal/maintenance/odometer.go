@@ -1,8 +1,10 @@
 package maintenance
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 )
 
@@ -11,7 +13,16 @@ type Logged struct {
 	Bike   string
 	Km     float64
 	On     *time.Time // nil if the date is unknown
-	Source string     // where it came from, in the rider's words
+	Source string     // where a saved reading came from, in the rider's words
+	Record string     // what else it was saved with, such as "service 12"
+}
+
+func (l Logged) String() string {
+	on := "an unknown date"
+	if l.On != nil {
+		on = l.On.Format(DateLayout)
+	}
+	return fmt.Sprintf("%s at %.1f km on %s (%s)", l.Bike, l.Km, on, cmp.Or(l.Record, "saved odometer"))
 }
 
 // Validate reports whether the reading makes sense.
@@ -22,56 +33,155 @@ func (l Logged) Validate() error {
 	return nil
 }
 
-// CheckOrder reports readings of one bike that go down over time. They must be
-// oldest first.
-func CheckOrder(readings []Logged) error {
-	for i := 1; i < len(readings); i++ {
-		a, b := readings[i-1], readings[i]
-		if _, ok := Distance(a.Km, b.Km); !ok {
-			return fmt.Errorf("%s would have %.1f km on %s but %.1f km on %s; correct or remove the wrong one",
-				b.Bike, a.Km, a.On.Format(DateLayout), b.Km, b.On.Format(DateLayout))
+// Known puts together every odometer in the log: the saved readings, and those
+// that came with a service, a part or the start of a job.
+func Known(readings []Logged, visits []Visit, parts []Part, jobs []Job) []Logged {
+	out := slices.Clone(readings)
+	for _, v := range visits {
+		if v.OdometerKm != nil {
+			out = append(out, Logged{Bike: v.Bike, Km: *v.OdometerKm, On: &v.DoneOn, Record: fmt.Sprintf("service %d", v.ID)})
+		}
+	}
+	for _, p := range parts {
+		for _, u := range p.Uses {
+			if u.FittedKm == nil {
+				continue
+			}
+			out = append(out, Logged{Bike: u.Bike, Km: *u.FittedKm, On: u.FittedOn, Record: "when " + p.Label() + " went on"})
+			if u.RemovedOn != nil && u.DistanceKm != nil {
+				out = append(out, Logged{Bike: u.Bike, Km: *u.FittedKm + *u.DistanceKm, On: u.RemovedOn, Record: "when " + p.Label() + " came off"})
+			}
+		}
+	}
+	for _, j := range jobs {
+		if j.StartKm != nil {
+			out = append(out, Logged{Bike: j.Bike, Km: *j.StartKm, On: j.StartOn, Record: fmt.Sprintf("start of %q", j.Name)})
+		}
+	}
+	return out
+}
+
+// ofBike picks the odometers of one bike, oldest first. Those without a date
+// come before all others.
+func ofBike(bike string, known []Logged) []Logged {
+	var out []Logged
+	for _, l := range known {
+		if odometerKey(l.Bike) == odometerKey(bike) {
+			out = append(out, l)
+		}
+	}
+	slices.SortStableFunc(out, func(a, b Logged) int {
+		switch {
+		case a.On == nil && b.On != nil:
+			return -1
+		case a.On != nil && b.On == nil:
+			return 1
+		case a.On != nil && !a.On.Equal(*b.On):
+			return a.On.Compare(*b.On)
+		}
+		return cmp.Compare(a.Km, b.Km)
+	})
+	return out
+}
+
+// LastLogged is the latest odometer known for a bike, by date and not by km: a
+// number typed too high must not hide all the right ones after it. It returns
+// nil if there is none.
+func LastLogged(bike string, known []Logged) *Logged {
+	all := ofBike(bike, known)
+	if len(all) == 0 {
+		return nil
+	}
+	return &all[len(all)-1]
+}
+
+// maxKmPerDay is more than anyone rides, so a bigger step is a wrong number.
+const maxKmPerDay = 1000
+
+// Clash is two odometers of one bike that cannot both be right.
+type Clash struct{ Before, After Logged }
+
+func (c Clash) String() string {
+	return fmt.Sprintf("%s, but %s: one of them is wrong", c.Before, c.After)
+}
+
+func fits(a, b Logged) bool {
+	days := daysBetween(*a.On, *b.On)
+	if days > 0 && b.Km <= a.Km-1 { // sources round differently
+		return false
+	}
+	return b.Km-a.Km <= maxKmPerDay*float64(days+1)
+}
+
+// Clashes finds the odometers that go down over time, or up faster than anyone
+// rides. On one day any order is possible.
+func Clashes(known []Logged) []Clash {
+	var out []Clash
+	var done []string
+	for _, l := range known {
+		if slices.Contains(done, odometerKey(l.Bike)) {
+			continue
+		}
+		done = append(done, odometerKey(l.Bike))
+		all := ofBike(l.Bike, known)
+		for i := 1; i < len(all); i++ {
+			if a, b := all[i-1], all[i]; a.On != nil && !fits(a, b) {
+				out = append(out, Clash{a, b})
+			}
+		}
+	}
+	return out
+}
+
+// NewClash refuses a change to the odometers if one that it brings in cannot be
+// right beside the others. Mistakes that were already there don't count, or
+// nothing could be saved until they are corrected.
+func NewClash(before, after []Logged) error {
+	isNew := func(l Logged) bool { return !slices.ContainsFunc(before, l.same) }
+	for _, c := range Clashes(after) {
+		given, other := c.After, c.Before
+		if !isNew(given) {
+			given, other = other, given
+		}
+		if isNew(given) {
+			return fmt.Errorf("%s cannot be at %.1f km on %s, because the log has %s; check the number, or correct that one first",
+				given.Bike, given.Km, given.On.Format(DateLayout), other)
 		}
 	}
 	return nil
 }
 
-// LastLogged finds the highest odometer known for a bike, which is its latest:
-// from the odometer log, a service or a fitted part. It returns nil if there is
-// none.
-func LastLogged(bike string, readings []Logged, visits []Visit, parts []Part) *Logged {
-	var last *Logged
-	add := func(l Logged) {
-		if odometerKey(l.Bike) != odometerKey(bike) {
-			return
-		}
-		later := last == nil
-		if !later {
-			// Sources round differently, so within 1 km the newer one wins.
-			newer := l.On != nil && (last.On == nil || l.On.After(*last.On))
-			older := last.On != nil && (l.On == nil || l.On.Before(*last.On))
-			gap := l.Km - last.Km
-			later = gap >= 1 || (gap > -1 && (newer || (!older && gap > 0)))
-		}
-		if later {
-			last = &l
-		}
-	}
-	for _, r := range readings {
-		add(r)
-	}
-	for _, v := range visits {
-		if v.OdometerKm != nil {
-			add(Logged{Bike: v.Bike, Km: *v.OdometerKm, On: &v.DoneOn})
+func (l Logged) same(o Logged) bool {
+	return o.Km == l.Km && odometerKey(o.Bike) == odometerKey(l.Bike) && o.On != nil && l.On != nil && o.On.Equal(*l.On)
+}
+
+// ClashesWith finds the clashes that one of these odometers is part of.
+func ClashesWith(some, known []Logged) []Clash {
+	return slices.DeleteFunc(Clashes(known), func(c Clash) bool {
+		return !slices.ContainsFunc(some, c.Before.same) && !slices.ContainsFunc(some, c.After.same)
+	})
+}
+
+// Doubt says why the latest odometer of a bike may be wrong: an earlier one is
+// higher. It returns nil if there is no such reason.
+func Doubt(bike string, known []Logged) *Clash {
+	all := ofBike(bike, known)
+	for i := len(all) - 2; i >= 0; i-- {
+		if last := all[len(all)-1]; all[i].On != nil && daysBetween(*all[i].On, *last.On) > 0 && !fits(all[i], last) && all[i].Km > last.Km {
+			return &Clash{all[i], last}
 		}
 	}
-	for _, p := range parts {
-		for _, u := range p.Uses {
-			if u.FittedKm != nil {
-				add(Logged{Bike: u.Bike, Km: *u.FittedKm, On: u.FittedOn})
-			}
-		}
+	return nil
+}
+
+// WithDoubts corrects a result that rests on an odometer that may be wrong. It
+// can no longer say that all is well.
+func (r Result) WithDoubts(doubts []string) Result {
+	if r.Status == OK && len(doubts) > 0 {
+		r.Status = NeedsReading
+		r.Missing = append(r.Missing, doubts...)
 	}
-	return last
+	return r
 }
 
 // Age is how many days old a reading is. ok is false if nobody knows.

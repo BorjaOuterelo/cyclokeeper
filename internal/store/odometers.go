@@ -37,13 +37,15 @@ func scanOdometer(r *sql.Rows) (l maintenance.Logged, err error) {
 // changes a rider wants to take back.
 func (s *Store) SaveOdometers(ctx context.Context, changes []OdometerChange) error {
 	return s.inPlainTx(ctx, func(tx *sql.Tx) error {
-		touched := map[int64]bool{}
+		before, err := collect(ctx, tx, scanOdometer, selectOdometers)
+		if err != nil {
+			return err
+		}
 		for _, c := range changes {
 			id, bike, err := findBike(ctx, tx, c.Bike)
 			if err != nil {
 				return err
 			}
-			touched[id] = true
 			on := c.On.Format(maintenance.DateLayout)
 			if c.Remove {
 				res, err := tx.ExecContext(ctx, "DELETE FROM odometers WHERE bike_id = ? AND read_on = ?", id, on)
@@ -64,16 +66,55 @@ func (s *Store) SaveOdometers(ctx context.Context, changes []OdometerChange) err
 				return err
 			}
 		}
-		for id := range touched {
-			all, err := collect(ctx, tx, scanOdometer, selectOdometers+"WHERE o.bike_id = ? ORDER BY o.read_on", id)
-			if err != nil {
-				return err
-			}
-			if err := maintenance.CheckOrder(all); err != nil {
-				return err
-			}
+		// Only beside other readings: often nobody watches as these are saved, and
+		// one service with a wrong odometer must not stop them for good.
+		after, err := collect(ctx, tx, scanOdometer, selectOdometers)
+		if err != nil {
+			return err
 		}
-		return nil
+		return maintenance.NewClash(before, after)
+	})
+}
+
+// KnownOdometers lists every odometer in the log: the saved readings, and those
+// that came with a service, a part or the start of a job.
+func (s *Store) KnownOdometers(ctx context.Context) ([]maintenance.Logged, error) {
+	return knownOdometers(ctx, s.db)
+}
+
+func knownOdometers(ctx context.Context, q querier) ([]maintenance.Logged, error) {
+	readings, err := collect(ctx, q, scanOdometer, selectOdometers+"ORDER BY b.name, o.read_on")
+	if err != nil {
+		return nil, err
+	}
+	visits, err := loadVisits(ctx, q, "ORDER BY v.id")
+	if err != nil {
+		return nil, err
+	}
+	parts, err := loadParts(ctx, q, "")
+	if err != nil {
+		return nil, err
+	}
+	jobs, err := collect(ctx, q, scanJob, selectJobs)
+	return maintenance.Known(readings, visits, parts, jobs), err
+}
+
+// inOdometerTx is inTx for a change that brings in an odometer. It refuses one
+// that cannot be right beside the others known of that bike.
+func (s *Store) inOdometerTx(ctx context.Context, what string, fn func(*sql.Tx) error) error {
+	return s.inTx(ctx, what, func(tx *sql.Tx) error {
+		before, err := knownOdometers(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if err := fn(tx); err != nil {
+			return err
+		}
+		after, err := knownOdometers(ctx, tx)
+		if err != nil {
+			return err
+		}
+		return maintenance.NewClash(before, after)
 	})
 }
 

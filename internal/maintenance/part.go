@@ -230,15 +230,24 @@ func Lasted(services []PartService) []float64 {
 }
 
 // Spare says whether a part waiting on the shelf is ready to go on, as far as a
-// job is concerned: a chain is ready if it was waxed after its last ride.
-func Spare(j Job, p Part, last *PartService) string {
-	km := p.FinishedKm()
-	since := km
+// job is concerned: a chain is ready if it was waxed after its last ride, and a
+// tyre if its sealant is not too old.
+func Spare(j Job, p Part, last *PartService, today time.Time) string {
+	label := p.Label()
+	if j.EveryDays > 0 {
+		if last == nil {
+			return fmt.Sprintf("%s is on the shelf but not ready: %q was never logged on it", label, j.Name)
+		}
+		if days := daysBetween(last.DoneOn, today); days >= j.EveryDays {
+			return fmt.Sprintf("%s is on the shelf but not ready: %d of %d days since %q was last done", label, days, j.EveryDays, j.Name)
+		}
+	}
+	since := p.FinishedKm()
 	if last != nil {
-		since = km - last.PartKm
+		since -= last.PartKm
 	}
-	if since < 0.5 { // less than any ride, so only rounding
-		return p.Label() + " is on the shelf, ready to fit"
+	if j.EveryKm == 0 || since < 0.5 { // less than any ride, so only rounding
+		return label + " is on the shelf, ready to fit"
 	}
-	return fmt.Sprintf("%s is on the shelf but not ready: %.0f km since %q was last done", p.Label(), since, j.Name)
+	return fmt.Sprintf("%s is on the shelf but not ready: %.0f km since %q was last done", label, since, j.Name)
 }

@@ -58,7 +58,7 @@ func TestDiary(t *testing.T) {
 	}
 
 	readings := []Logged{{Bike: "Road", Km: 2000, On: at("2026-04-01")}, {Bike: "Gravel", Km: 9000, On: at("2026-04-01")}, {Bike: "Road", Km: 5}}
-	years := Years("Road", readings, visits, parts)
+	years := Years("Road", Known(readings, visits, parts, nil), visits)
 	if len(years) != 2 || years[0].Year != 2026 || years[1].Year != 2025 {
 		t.Fatalf("years = %+v", years)
 	}
@@ -69,10 +69,14 @@ func TestDiary(t *testing.T) {
 		t.Errorf("2025 = %+v", y)
 	}
 	// An odometer long before the year is a worse start than an early one in it.
-	if y := Years("Road", []Logged{{Bike: "Road", Km: 100, On: at("2025-05-01")}, {Bike: "Road", Km: 700, On: at("2026-02-01")}, {Bike: "Road", Km: 900, On: at("2026-06-01")}}, nil, nil); *y[0].Km != 200 || y[1].Km != nil {
+	if y := Years("Road", []Logged{{Bike: "Road", Km: 100, On: at("2025-05-01")}, {Bike: "Road", Km: 700, On: at("2026-02-01")}, {Bike: "Road", Km: 900, On: at("2026-06-01")}}, nil); *y[0].Km != 200 || y[1].Km != nil {
 		t.Errorf("from the nearest odometer = %+v", y)
 	}
-	if y := Years("Gravel", nil, visits, parts); len(y) != 1 || y[0].Km != nil || y[0].Cost != 99 {
+	cents := []Visit{{Bike: "Road", DoneOn: day("2026-01-01"), Cost: km(0.1)}, {Bike: "Road", DoneOn: day("2026-01-02"), Cost: km(0.2)}}
+	if y := Years("Road", nil, cents); y[0].Cost != 0.3 {
+		t.Errorf("cost = %v", y[0].Cost)
+	}
+	if y := Years("Gravel", nil, visits); len(y) != 1 || y[0].Km != nil || y[0].Cost != 99 {
 		t.Errorf("without odometers = %+v", y)
 	}
 }

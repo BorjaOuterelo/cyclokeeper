@@ -34,6 +34,7 @@ type readingOut struct {
 
 type odometersOut struct {
 	Odometers []readingOut `json:"odometers"`
+	Warnings  []string     `json:"warnings,omitempty" jsonschema:"odometers in the log that contradict each other; tell the user and offer to correct the wrong one"`
 }
 
 func toReadingsOut(in []maintenance.Logged) odometersOut {
@@ -76,7 +77,39 @@ func (t *tools) saveOdometers(ctx context.Context, _ *mcp.CallToolRequest, in sa
 			latest = append(latest, l)
 		}
 	}
-	return nil, toReadingsOut(latest), nil
+	out := toReadingsOut(latest)
+	out.Warnings, err = t.savedWarnings(ctx, changes)
+	return nil, out, err
+}
+
+// savedWarnings tells what a saved reading contradicts, such as a service with a
+// wrong odometer. Older mistakes that no longer matter are left out.
+func (t *tools) savedWarnings(ctx context.Context, changes []store.OdometerChange) ([]string, error) {
+	log, err := t.store.KnownOdometers(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var saved []maintenance.Logged
+	for _, c := range changes {
+		saved = append(saved, maintenance.Logged{Bike: c.Bike, Km: c.Km, On: &c.On})
+	}
+	found := maintenance.ClashesWith(saved, log)
+	for _, l := range saved {
+		if d := maintenance.Doubt(l.Bike, log); d != nil {
+			found = append(found, *d)
+		}
+	}
+	return clashTexts(found), nil
+}
+
+func clashTexts(found []maintenance.Clash) []string {
+	var out []string
+	for _, c := range found {
+		if text := c.String(); !slices.Contains(out, text) {
+			out = append(out, text)
+		}
+	}
+	return out
 }
 
 type listOdometersIn struct {
@@ -108,25 +141,35 @@ type knownOdometers struct {
 	current maintenance.Odometers
 	all     maintenance.Odometers
 	old     []maintenance.Logged // those in all that are not in current
+	log     []maintenance.Logged // every odometer in the log
+	doubts  []maintenance.Clash  // why the last one of a bike may be wrong
 }
 
-func (t *tools) known(ctx context.Context, given maintenance.Odometers, bikes []store.Bike, parts []maintenance.Part, today time.Time) (knownOdometers, error) {
+func (t *tools) known(ctx context.Context, given maintenance.Odometers, bikes []store.Bike) (knownOdometers, error) {
 	k := knownOdometers{current: maintenance.Odometers{}, all: maintenance.Odometers{}}
-	readings, err := t.store.Odometers(ctx, "", nil)
-	if err != nil {
+	var err error
+	if k.log, err = t.store.KnownOdometers(ctx); err != nil {
 		return k, err
 	}
-	visits, err := t.store.History(ctx, store.VisitFilter{})
+	today, err := t.dateOrToday("")
 	if err != nil {
 		return k, err
 	}
 	for _, b := range bikes {
-		if km := given.Get(b.Name); km != nil {
+		log := k.log
+		km := given.Get(b.Name)
+		if km != nil {
+			log = append(slices.Clone(log), maintenance.Logged{Bike: b.Name, Km: *km, On: &today, Record: "given now"})
+		}
+		if d := maintenance.Doubt(b.Name, log); d != nil && !b.Retired {
+			k.doubts = append(k.doubts, *d)
+		}
+		if km != nil {
 			k.current.Set(b.Name, *km)
 			k.all.Set(b.Name, *km)
 			continue
 		}
-		last := maintenance.LastLogged(b.Name, readings, visits, parts)
+		last := maintenance.LastLogged(b.Name, k.log)
 		if last == nil {
 			continue
 		}
@@ -150,6 +193,17 @@ func (k knownOdometers) oldOf(bikes ...string) []maintenance.Logged {
 		}
 	}
 	return out
+}
+
+// doubtsOf says why the km of some bikes may be wrong.
+func (k knownOdometers) doubtsOf(bikes ...string) []string {
+	var found []maintenance.Clash
+	for _, d := range k.doubts {
+		if slices.ContainsFunc(bikes, func(b string) bool { return key(b) == key(d.After.Bike) }) {
+			found = append(found, d)
+		}
+	}
+	return clashTexts(found)
 }
 
 // bikesNow are the bikes whose odometer a part's km depend on.

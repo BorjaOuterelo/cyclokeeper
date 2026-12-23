@@ -30,8 +30,10 @@ Some have a parts list, but assistants often can't read it. Strava's connector, 
 ## Decisions
 
 - **The code decides what is due, not the model.** The assistant only fetches readings and passes them in. The rules are in `internal/maintenance`, free of I/O and fully tested.
-- **Odometer readings are kept, one per bike and day, with their date and source.** Any chat can then answer, and the km of a month can be worked out. They must not go down over time, so a wrong one is refused or shows up. They are outside undo: a daily reading would push out the changes a rider wants to take back, and saving the day again corrects it.
+- **Odometer readings are kept, one per bike and day, with their date and source.** Any chat can then answer, and the km of a month can be worked out. They are outside undo: a daily reading would push out the changes a rider wants to take back, and saving the day again corrects it.
 - **An old reading may say that a job is due, never that it is fine.** Km only go up, so what was due still is. "Fine" stands for one day, which suits a nightly reminder, and then needs a new reading. A part's km by an older reading are in a field of their own, with the dates.
+- **All odometers must agree.** Services, fittings and the start of a job bring one in too. One that goes down over time, or up faster than anyone rides, is refused with the name of the record it contradicts. Only a new number is refused, so an old mistake never stands in the way of other changes. Two cases warn instead. A saved reading is refused only beside other readings, because often nobody watches as it is saved. Imported parts bring km that are rarely exact.
+- **The latest odometer is the latest by date, not the highest.** Otherwise one number with a digit too many would hide all the right ones after it. If it is lower than an earlier one, one of the two is wrong, and no job that depends on it is called fine.
 - **Rides are optional.** They are a diary, and nothing depends on having them all: km come from odometers. For a ride, the log keeps whether the bike got wet, in the rider's words, with the weather as the source gave it. The rider's answer decides, because the weather misses wet roads and mud. The assistant passes all of it in.
 - **A bike's page is worked out, not written.** `show_bike` puts it together from the services, parts, rides and odometers already kept, so it can't disagree with them. Km per year come with the days of the odometers behind them, because readings seldom fall on 1 January.
 - **Wet km count extra towards a job, never as distance.** The factor belongs to the job, since rain matters for wax and not for sealant. Real km, statistics and replacement distances stay true.
@@ -52,6 +54,8 @@ Some have a parts list, but assistants often can't read it. Strava's connector, 
 - **Answers may gain fields, questions may not.** Clients cache output schemas, so those allow unknown fields. Input stays strict, because an ignored misspelt field would hide a mistake.
 - **MCP is a thin layer** (`internal/server`) over the rules and storage, so another interface can replace or join it.
 - **Guidance has three layers.** What must be right is in the code. What every conversation needs is in the server instructions, kept under 4,096 characters because some clients cut them there. The rest is in guides, read with a tool, because every client supports tools. The same guides are served as an MCP skill, for the few assistants that load skills by themselves.
-- **Names must match.** A misspelt bike is an error, never a silent skip that hides a due job.
+- **Names must match.** A misspelt bike or job is an error that lists the known ones, never a silent skip that hides a due job. A new job with almost the same name as another is saved, and the answer points it out.
+- **A job that follows a part has one name on all bikes.** A part takes its record along by that name, so renaming the job on one bike renames it on the others.
+- **Deleting a part keeps the bills.** A service with a cost, a note or advice stays, with the work on the part as text.
 - **SQLite in one file**, with a pure Go driver, so the image is a single static binary with no shell.
 - **One shared key.** It suits a single user, and Claude supports it for custom connectors. Assistants that require OAuth are not supported yet.
