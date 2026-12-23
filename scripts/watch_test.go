@@ -67,7 +67,6 @@ func TestWatchEmails(t *testing.T) {
 		{"nothing to install on connecting", "open", "exit 0", 1, nil},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			t.Parallel()
 			dir := t.TempDir()
 			for name, text := range map[string]string{
 				"compose.yaml": "services:\n  cyclokeeper:\n    image: ghcr.io/borjaouterelo/cyclokeeper:0.4.0 # x\n",

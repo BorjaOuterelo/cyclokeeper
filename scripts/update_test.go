@@ -49,7 +49,6 @@ func TestUpdate(t *testing.T) {
 		{name: "only checks", installed: "0.9.0", latest: "v0.10.0", args: []string{"--check"}, version: "0.9.0", data: "old", output: "0.10.0 is available"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			t.Parallel()
 			fake, dir := t.TempDir(), t.TempDir()
 			write := func(path, text string) {
 				t.Helper()
