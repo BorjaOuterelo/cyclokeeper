@@ -199,6 +199,17 @@ CREATE TABLE odometers (
 ALTER TABLE rides ADD COLUMN wet_known INTEGER NOT NULL DEFAULT 1;
 ALTER TABLE rides ADD COLUMN hours REAL NOT NULL DEFAULT 0;
 ALTER TABLE rides ADD COLUMN title TEXT NOT NULL DEFAULT '';
+`, `
+ALTER TABLE bikes ADD COLUMN kind TEXT NOT NULL DEFAULT '';
+ALTER TABLE bikes ADD COLUMN brand TEXT NOT NULL DEFAULT '';
+ALTER TABLE bikes ADD COLUMN model TEXT NOT NULL DEFAULT '';
+ALTER TABLE bikes ADD COLUMN year INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE bikes ADD COLUMN size TEXT NOT NULL DEFAULT '';
+ALTER TABLE bikes ADD COLUMN weight_kg REAL NOT NULL DEFAULT 0;
+ALTER TABLE bikes ADD COLUMN bought_on TEXT;
+ALTER TABLE bikes ADD COLUMN price REAL;
+ALTER TABLE bikes ADD COLUMN seller TEXT NOT NULL DEFAULT '';
+ALTER TABLE bikes ADD COLUMN notes TEXT NOT NULL DEFAULT '';
 `}
 
 // Store is safe for concurrent use.
@@ -269,11 +280,8 @@ func (s *Store) inPlainTx(ctx context.Context, fn func(*sql.Tx) error) error {
 	return tx.Commit()
 }
 
-// Bike is a bike, or something listed as one, such as an indoor trainer.
-type Bike struct {
-	Name    string
-	Retired bool
-}
+// Bike is a bike with its details.
+type Bike = maintenance.Bike
 
 // AddBike adds a bike. Adding one that exists does nothing.
 func (s *Store) AddBike(ctx context.Context, name string) error {
@@ -289,39 +297,77 @@ func (s *Store) AddBike(ctx context.Context, name string) error {
 
 // Bikes lists every bike, retired ones included.
 func (s *Store) Bikes(ctx context.Context) ([]Bike, error) {
-	return collect(ctx, s.db, func(r *sql.Rows) (b Bike, err error) {
-		err = r.Scan(&b.Name, &b.Retired)
-		return
-	}, "SELECT name, retired FROM bikes ORDER BY name")
+	return collect(ctx, s.db, scanBike, selectBikes+"ORDER BY name")
 }
 
-// UpdateBike renames a bike, or retires it and brings it back. Nil fields keep
-// their value. A retired bike keeps its history and gets no reminders.
-func (s *Store) UpdateBike(ctx context.Context, name string, newName *string, retired *bool) error {
+const selectBikes = "SELECT name, retired, kind, brand, model, year, size, weight_kg, bought_on, price, seller, notes FROM bikes "
+
+func scanBike(r *sql.Rows) (b Bike, err error) {
+	var bought sql.NullString
+	if err = r.Scan(&b.Name, &b.Retired, &b.Kind, &b.Brand, &b.Model, &b.Year, &b.Size, &b.WeightKg, &bought, &b.Price, &b.Seller, &b.Notes); err != nil {
+		return
+	}
+	b.BoughtOn, err = parseDate(bought)
+	return
+}
+
+// BikeChange describes an edit. Nil fields keep their value.
+type BikeChange struct {
+	NewName  *string
+	Retired  *bool
+	Kind     *string
+	Brand    *string
+	Model    *string
+	Year     *int
+	Size     *string
+	WeightKg *float64
+	BoughtOn *time.Time
+	Price    *float64
+	Seller   *string
+	Notes    *string
+}
+
+// UpdateBike changes a bike's details, renames it, or retires it and brings it
+// back. A retired bike keeps its history and gets no reminders.
+func (s *Store) UpdateBike(ctx context.Context, name string, c BikeChange) error {
 	return s.inTx(ctx, "update bike "+name, func(tx *sql.Tx) error {
 		id, name, err := findBike(ctx, tx, name)
 		if err != nil {
 			return err
 		}
-		if newName != nil {
-			want := strings.TrimSpace(*newName)
-			if want == "" {
-				return errors.New("bike name is required")
-			}
-			if other, _, err := findBike(ctx, tx, want); err == nil && other != id {
-				return fmt.Errorf("there is already a bike called %s", want)
-			} else if err != nil && !errors.Is(err, ErrNotFound) {
-				return err
-			}
-			if _, err := tx.ExecContext(ctx, "UPDATE bikes SET name = ? WHERE id = ?", want, id); err != nil {
-				return err
-			}
-			name = want
+		found, err := collect(ctx, tx, scanBike, selectBikes+"WHERE id = ?", id)
+		if err != nil {
+			return err
 		}
-		if retired == nil {
-			return nil
+		b := found[0]
+		set(&b.Name, c.NewName)
+		set(&b.Retired, c.Retired)
+		set(&b.Kind, c.Kind)
+		set(&b.Brand, c.Brand)
+		set(&b.Model, c.Model)
+		set(&b.Year, c.Year)
+		set(&b.Size, c.Size)
+		set(&b.WeightKg, c.WeightKg)
+		set(&b.Seller, c.Seller)
+		set(&b.Notes, c.Notes)
+		if c.BoughtOn != nil {
+			b.BoughtOn = c.BoughtOn
 		}
-		if *retired {
+		if c.Price != nil {
+			b.Price = c.Price
+		}
+		for _, text := range []*string{&b.Name, &b.Kind, &b.Brand, &b.Model, &b.Size, &b.Seller, &b.Notes} {
+			*text = strings.TrimSpace(*text)
+		}
+		if err := b.Validate(); err != nil {
+			return err
+		}
+		if other, _, err := findBike(ctx, tx, b.Name); err == nil && other != id {
+			return fmt.Errorf("there is already a bike called %s", b.Name)
+		} else if err != nil && !errors.Is(err, ErrNotFound) {
+			return err
+		}
+		if c.Retired != nil && *c.Retired {
 			shares, err := listShares(ctx, tx)
 			if err != nil {
 				return err
@@ -332,7 +378,9 @@ func (s *Store) UpdateBike(ctx context.Context, name string, newName *string, re
 				}
 			}
 		}
-		_, err = tx.ExecContext(ctx, "UPDATE bikes SET retired = ? WHERE id = ?", *retired, id)
+		_, err = tx.ExecContext(ctx, `UPDATE bikes SET name = ?, retired = ?, kind = ?, brand = ?, model = ?, year = ?, size = ?,
+			weight_kg = ?, bought_on = ?, price = ?, seller = ?, notes = ? WHERE id = ?`,
+			b.Name, b.Retired, b.Kind, b.Brand, b.Model, b.Year, b.Size, b.WeightKg, dateOrNil(b.BoughtOn), b.Price, b.Seller, b.Notes, id)
 		return err
 	})
 }

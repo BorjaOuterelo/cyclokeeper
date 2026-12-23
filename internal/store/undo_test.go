@@ -76,7 +76,7 @@ func TestUndoRevertsEveryKindOfChange(t *testing.T) {
 			return err
 		},
 		func() error { _, err := s.SaveWax(ctx, WaxChange{Replaces: 1, FilledOn: &feb}); return err },
-		func() error { return s.UpdateBike(ctx, "Turbo", p("Trainer"), nil) },
+		func() error { return s.UpdateBike(ctx, "Turbo", BikeChange{NewName: p("Trainer")}) },
 		func() error { return s.StopSharing(ctx, "Road", "Trainer", nil, feb, 70) },
 		func() error { _, err := s.DeletePart(ctx, 1); return err }, // takes uses and work along
 		func() error { _, err := s.UpdatePart(ctx, 2, PartChange{Name: p("2")}); return err },

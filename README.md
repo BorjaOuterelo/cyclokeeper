@@ -175,7 +175,8 @@ In an assistant that can run scheduled tasks with your connectors, schedule this
 | `save_job` | Creates, changes or pauses a job |
 | `delete_service` | Removes a service logged by mistake |
 | `add_bike` | Adds a bike |
-| `update_bike` | Renames or retires a bike |
+| `show_bike` | Shows one bike: what it is like, its parts, what is due, km and costs per year, and its diary |
+| `update_bike` | Saves a bike's details, renames it or retires it |
 | `list_parts` | Lists parts with their km, the services done on them and how long each lasted. Without an odometer of today, it gives the km by the last one known |
 | `fit_part` | Puts a part on, taking off the one it replaces |
 | `fit_set` | Swaps a whole set, such as winter wheels |
