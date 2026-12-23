@@ -1,0 +1,34 @@
+# Optional: installs each release as soon as it is out. See "Updates" in the README.
+#
+#   docker compose --env-file updates.env -f compose.updates.yaml up -d --build
+#
+# Needs in updates.env: UPDATE_FEED, FOLDER (this folder's full path), and the numbers
+# RUN_AS (user:group that owns the folder) and DOCKER_GROUP (the group of
+# /var/run/docker.sock). It controls Docker, which is as good as root on the
+# machine, so it opens no port and runs only the scripts in this folder.
+name: cyclokeeper-updates
+services:
+  updates:
+    container_name: cyclokeeper-updates
+    image: cyclokeeper-updates
+    build:
+      dockerfile_inline: |
+        # Its client also works with the older Docker of a NAS.
+        FROM docker:24.0.9-cli
+        RUN apk add --no-cache bash curl
+    restart: unless-stopped
+    init: true
+    user: "${RUN_AS:?}"
+    group_add: ["${DOCKER_GROUP:?}"]
+    environment:
+      HOME: /tmp
+      UPDATE_FEED: "${UPDATE_FEED:?}"
+    entrypoint: ["bash", "${FOLDER:?}/watch.sh", "${FOLDER:?}"]
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - "${FOLDER:?}:${FOLDER:?}" # the same path inside, for Docker's sake
+    tmpfs: [/tmp]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 128m

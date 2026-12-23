@@ -51,3 +51,9 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           build-args: VERSION=${{ needs.release-please.outputs.tag }}
+      # Tells the servers that listen with scripts/watch.sh to look for it.
+      - name: Announce the release
+        env:
+          UPDATE_FEED: ${{ secrets.UPDATE_FEED }}
+        if: env.UPDATE_FEED != ''
+        run: curl -fsS --retry 5 --retry-all-errors --max-time 20 -o /dev/null -d "new release" "$UPDATE_FEED"

@@ -4,7 +4,7 @@
 
 **Tell your AI assistant "I waxed the chain" and it tells you what your bike needs next.**
 
-Strava counts the km on your bikes. It doesn't remind you of the jobs that come round again: waxing the chain, checking its wear, topping up sealant, servicing the fork. Cyclokeeper does. It also keeps track of the parts on each bike, because Strava doesn't share its parts list with AI assistants.
+Ride apps count the km on your bikes. Few remind you of the jobs that come round again: waxing the chain, checking its wear, topping up sealant, servicing the fork. Cyclokeeper does, and it is your bike's diary: its parts and how far each has gone, the services done, the km and the rides you want to keep.
 
 ```
 You:  Waxed the road bike today, chain is at 0.3%.
@@ -23,14 +23,22 @@ There is no app to open. Cyclokeeper is a small server you host yourself, and yo
 ## How it works
 
 ```
-You ── chat ──► AI assistant ──► Strava's official connector   (current km)
+You ── chat ──► AI assistant ──► your ride source              (km, rides)
                      │
-                     └─────────► Cyclokeeper ──► SQLite file    (jobs, intervals, history)
+                     └─────────► Cyclokeeper ──► SQLite file    (odometers, parts, jobs, history)
 ```
 
-Your assistant reads the km and passes them to Cyclokeeper, whose code works out what is due. Each job can count **km**, **riding hours**, **days**, or a mix, in which case whichever runs out first makes it due.
+Your assistant brings the km and Cyclokeeper keeps them, each with its date. Its code works out what is due. Each job can count **km**, **riding hours**, **days**, or a mix, in which case whichever runs out first makes it due.
 
-**Cyclokeeper never connects to Strava.** Strava's [API policy](https://www.strava.com/legal/api_policy) doesn't allow third-party MCP servers over its data; its own connector is the permitted route. Current readings are used for the answer and not stored. Only the odometer value you log with a service or a part change is kept. With an assistant that has no Strava connector, type the km yourself.
+**Any ride source works.** Cyclokeeper is a plain log: it connects to no ride service and doesn't care where a number comes from. Your assistant can read it from another MCP server, such as [Strava's](https://support.strava.com/en-us/articles/15401531-how-do-i-connect-strava-to-an-ai-assistant), from a file exported by your bike computer, or from you:
+
+> Get the total km of my bikes from Strava and save them in Cyclokeeper.
+>
+> The gravel bike is at 3,150 km.
+
+What you may do with the data depends on where it comes from, so check your source's terms before you keep it. Strava's connector, for example, is for personal use of your own data under its [API policy](https://www.strava.com/legal/api_policy), which also limits how long data may be stored. It doesn't say clearly how that applies to a private log.
+
+An answer that rests on an older reading says from which day. A job that was fine two days ago or more needs a new reading, so nothing due stays hidden.
 
 ## Install
 
@@ -48,7 +56,7 @@ Then point an HTTPS reverse proxy at `http://127.0.0.1:8090`. For a Synology NAS
 
 ### Connect Claude
 
-1. Connect [Strava](https://support.strava.com/en-us/articles/15401531-how-do-i-connect-strava-to-an-ai-assistant) under **Customize → Connectors**. This needs a Strava subscription.
+1. If your ride service has a connector, such as Strava's, add it under **Customize → Connectors**. Without one, tell the assistant your km.
 2. Add a custom connector with the address `https://your-domain.example/mcp`. Choose **API key** as the sign-in, paste your key, and send it as `x-api-key`. If there is no API key option, choose **No sign-in** and add an `x-api-key` request header with your key as the value. If it can't connect, `docker logs cyclokeeper` shows whether a key arrived and in which header.
 
 For Claude Code:
@@ -59,19 +67,19 @@ claude mcp add --transport http cyclokeeper https://your-domain.example/mcp --he
 
 ### First conversation
 
-> Add my bikes from Strava to Cyclokeeper. On the road bike: wax the chain every 300 km, check chain wear every 1,000 km. On the MTB: sealant every 90 days, fork service every 50 hours. Then ask me when I last did each one.
+> Add my road bike, at 4,120 km, and my MTB, at 1,900 km. On the road bike: wax the chain every 300 km, check chain wear every 1,000 km. On the MTB: sealant every 90 days, fork service every 50 hours. Then ask me when I last did each one.
 
 ### Parts and chains in rotation
 
-Tell your assistant when you fit or remove something, and ask how long the last one lasted. Part types are the ones Strava uses. A part can carry a replacement reminder, such as brake pads after 2,000 km.
+Tell your assistant when you fit or remove something, and ask how long the last one lasted. A part can carry a replacement reminder, such as brake pads after 2,000 km.
 
 A job can follow a part instead of the bike. Set waxing up that way and each chain keeps its own km and wax record, even while it waits on the shelf:
 
 > Make "Wax chain" follow the chain. I rotate two chains.
 
-To bring in a parts list from Strava, open the bike's page there, copy the table and paste it into the chat with "add these parts to Cyclokeeper".
+To bring in a parts list you keep elsewhere, paste it into the chat with "add these parts to Cyclokeeper".
 
-If you entered a "new" chain in Strava at every waxing, say so. The entries become one chain with its total km and a wax record, and you can ask how far each waxing lasted:
+If you entered a "new" chain there at every waxing, say so. The entries become one chain with its total km and a wax record, and you can ask how far each waxing lasted:
 
 > 2-w1 to 2-w9 are all chain 2, one entry for each wax. How many km do I get out of a wax?
 
@@ -124,7 +132,7 @@ Some parts serve two bikes: one pair of pedals moved for every ride, or a whole 
 > I use the same pedals on the road bike and the gravel bike.
 > The road bike goes on the Turbo, without its rear wheel.
 
-Add a trainer as a bike, with the same name as in Strava. Tyres, brakes and the bike's own cassette then count only the road, and the trainer can have its own cassette. Distances in virtual rides are an estimate of the wear, not a measurement.
+Add a trainer as a bike, with the same name as in your ride source. Tyres, brakes and the bike's own cassette then count only the road, and the trainer can have its own cassette. Distances in virtual rides are an estimate of the wear, not a measurement.
 
 ### Services and workshop visits
 
@@ -140,17 +148,25 @@ Open advice comes back with every "what's due" until you say it's done.
 
 This takes back the latest change, whatever it was, and can be repeated.
 
+### Km and rides
+
+Cyclokeeper keeps one odometer reading per bike and day, also for past days, so you can ask how far you rode in a month. You can add rides too, from any ride log:
+
+> Add this year's rides from this file to the bike diary.
+
+A ride is kept once, however often you add it.
+
 ### Daily reminder
 
 In an assistant that can run scheduled tasks with your connectors, schedule this once a day:
 
-> Get the current total km of each bike from Strava and call Cyclokeeper's list_due. If a job needs riding hours, add up the moving time of rides on that bike since the date it gives. If anything is due, email me a short list, due first, then soon. If nothing is due, do nothing.
+> Get the current total km of each bike from my ride source, save them with Cyclokeeper's save_odometers and call list_due. If a job needs riding hours, add up the moving time of rides on that bike since the date it gives. If anything is due, email me a short list, due first, then soon. If nothing is due, do nothing.
 
 ## Tools
 
 | Tool | What it does |
 |---|---|
-| `list_due` | Works out what is due from current readings |
+| `list_due` | Works out what is due from the latest odometers |
 | `get_guide` | Gives the assistant the details on one topic: services, parts, wet rides or wax |
 | `list_jobs` | Lists bikes, jobs and intervals |
 | `log_service` | Records work done, from a quick top-up to a workshop visit |
@@ -160,7 +176,7 @@ In an assistant that can run scheduled tasks with your connectors, schedule this
 | `delete_service` | Removes a service logged by mistake |
 | `add_bike` | Adds a bike |
 | `update_bike` | Renames or retires a bike |
-| `list_parts` | Lists parts with their km, the services done on them and how long each lasted. Without a current odometer, it gives the km by the last one logged |
+| `list_parts` | Lists parts with their km, the services done on them and how long each lasted. Without an odometer of today, it gives the km by the last one known |
 | `fit_part` | Puts a part on, taking off the one it replaces |
 | `fit_set` | Swaps a whole set, such as winter wheels |
 | `remove_part` | Takes a part off |
@@ -171,8 +187,11 @@ In an assistant that can run scheduled tasks with your connectors, schedule this
 | `merge_parts` | Joins entries that are really one part |
 | `delete_part` | Removes a part entered by mistake |
 | `share_parts` | Shares parts between two bikes, or a bike and a trainer |
+| `save_odometers` | Saves the total km of your bikes, today or on past days |
+| `list_odometers` | Lists those readings |
+| `import_rides` | Adds rides from any ride log |
 | `log_ride` | Saves whether a ride was wet or muddy, with its weather and your note |
-| `list_rides` | Lists the rides saved that way |
+| `list_rides` | Lists the logged rides |
 | `save_wax` | Records fresh wax in a pot, its additives and when to change it |
 | `list_waxes` | Lists the wax in each pot, how used it is and how far its waxings lasted |
 | `undo_last` | Takes back the latest change |
@@ -198,6 +217,8 @@ All data is in that one database file. Cyclokeeper copies it once a day and befo
 Change the version in `compose.yaml`, then run `docker compose pull && docker compose up -d`.
 
 Or let [`scripts/update.sh`](scripts/update.sh) do it from a daily scheduled task, such as `/path/to/update.sh /path/to/cyclokeeper`. It needs the database in a `data` folder beside `compose.yaml`. It copies the data first, and goes back to the old version if the new one doesn't start. Tools can change between versions, so reconnect the connector if your assistant doesn't see the new ones.
+
+To install each release as soon as it is out, without a schedule, [`scripts/watch.sh`](scripts/watch.sh) listens for it over an outgoing connection and then runs `update.sh`. Put both scripts and [`compose.updates.yaml`](compose.updates.yaml) in the folder and follow the notes in that file. The announcement comes from the release workflow, which posts to the [ntfy](https://ntfy.sh) topic in the repository secret `UPDATE_FEED`, so this is for your own fork.
 
 ## Contributing
 

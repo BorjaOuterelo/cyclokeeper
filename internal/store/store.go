@@ -186,6 +186,19 @@ CREATE TABLE undo_log (
 	statement TEXT NOT NULL
 );
 CREATE INDEX undo_by_change ON undo_log (change_id);
+`, `
+CREATE TABLE odometers (
+	id      INTEGER PRIMARY KEY,
+	bike_id INTEGER NOT NULL REFERENCES bikes(id) ON DELETE CASCADE,
+	read_on TEXT NOT NULL,
+	km      REAL NOT NULL,
+	source  TEXT NOT NULL DEFAULT '',
+	UNIQUE (bike_id, read_on)
+);
+-- Any ride can be logged now, so whether it was wet may be unknown.
+ALTER TABLE rides ADD COLUMN wet_known INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE rides ADD COLUMN hours REAL NOT NULL DEFAULT 0;
+ALTER TABLE rides ADD COLUMN title TEXT NOT NULL DEFAULT '';
 `}
 
 // Store is safe for concurrent use.
