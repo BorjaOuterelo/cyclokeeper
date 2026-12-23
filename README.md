@@ -218,7 +218,7 @@ Change the version in `compose.yaml`, then run `docker compose pull && docker co
 
 Or let [`scripts/update.sh`](scripts/update.sh) do it from a daily scheduled task, such as `/path/to/update.sh /path/to/cyclokeeper`. It needs the database in a `data` folder beside `compose.yaml`. It copies the data first, and goes back to the old version if the new one doesn't start. Tools can change between versions, so reconnect the connector if your assistant doesn't see the new ones.
 
-To install each release as soon as it is out, without a schedule, [`scripts/watch.sh`](scripts/watch.sh) listens for it over an outgoing connection and then runs `update.sh`. Put both scripts and [`compose.updates.yaml`](compose.updates.yaml) in the folder and follow the notes in that file. The announcement comes from the release workflow, which posts to the [ntfy](https://ntfy.sh) topic in the repository secret `UPDATE_FEED`, so this is for your own fork. With `UPDATE_ALERTS` set to a second topic, your phone gets a message if an update goes wrong.
+To install each release as soon as it is out, without a schedule, [`scripts/watch.sh`](scripts/watch.sh) listens for it over an outgoing connection and then runs `update.sh`. Put both scripts and [`compose.updates.yaml`](compose.updates.yaml) in the folder and follow the notes in that file. The announcement comes from the release workflow, which posts to the [ntfy](https://ntfy.sh) topic in the repository secret `UPDATE_FEED`, so this is for your own fork. It can email you the result of each one.
 
 ## Contributing
 
