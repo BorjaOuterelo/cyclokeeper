@@ -1,6 +1,7 @@
 package server
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -279,7 +280,25 @@ func TestMissingPartKmSayWhereToGetThem(t *testing.T) {
 	if got := list(); !strings.Contains(got.NextStep, "odometer of Road, Turbo from the user's ride source") {
 		t.Errorf("no readings: %q", got.NextStep)
 	}
+	c.must("log_service", obj{"bike": "Road", "date": "2026-03-10", "odometer_km": 1080, "work": []obj{{"title": "Clean"}}}, nil)
+	for _, p := range list().Parts {
+		want := []string{"Road at 1080.0 km on 2026-03-10"}
+		if p.Type == "Rear Derailleur" {
+			want = append(want, "Turbo at 500.0 km on 2026-03-01")
+		}
+		if p.TotalKm != nil || p.LastKnownKm == nil || *p.LastKnownKm != 80 || !slices.Equal(p.LastKnownFrom, want) {
+			t.Errorf("%s from the log: %v, %v, %v", p.Type, p.TotalKm, p.LastKnownKm, p.LastKnownFrom)
+		}
+	}
 	got := list(obj{"bike": "Road", "km": 1100})
+	for _, p := range got.Parts {
+		if p.Type == "Rear Derailleur" && (p.LastKnownKm == nil || *p.LastKnownKm != 100 || p.LastKnownFrom[0] != "Road at 1100.0 km, as given now") {
+			t.Errorf("part given, part logged: %v, %v", p.LastKnownKm, p.LastKnownFrom)
+		}
+		if p.Type == "Saddle" && p.LastKnownKm != nil {
+			t.Errorf("last known km beside the real ones: %v", *p.LastKnownKm)
+		}
+	}
 	if !strings.Contains(got.NextStep, "odometer of Turbo from") {
 		t.Errorf("one reading: %q", got.NextStep)
 	}

@@ -124,3 +124,24 @@ func TestParseReason(t *testing.T) {
 		t.Error("want an error")
 	}
 }
+
+func TestLastLogged(t *testing.T) {
+	day := func(d int) *time.Time { v := time.Date(2026, 3, d, 0, 0, 0, 0, time.UTC); return &v }
+	km := func(v float64) *float64 { return &v }
+	visits := []Visit{
+		{Bike: "Road", DoneOn: *day(9), OdometerKm: km(900)},
+		{Bike: "road ", DoneOn: *day(5), OdometerKm: km(700)},
+		{Bike: "Road", DoneOn: *day(20)}, // no reading
+		{Bike: "Gravel", DoneOn: *day(21), OdometerKm: km(5000)},
+	}
+	if got := LastLogged("Road", visits, nil); got == nil || got.Km != 900 || !got.On.Equal(*day(9)) {
+		t.Errorf("from services: %+v", got)
+	}
+	parts := []Part{{Uses: []Use{{Bike: "Road", FittedKm: km(950)}, {Bike: "Road", FittedKm: km(950), FittedOn: day(12)}, {Bike: "Road", DistanceKm: km(40)}}}}
+	if got := LastLogged("Road", visits, parts); got == nil || got.Km != 950 || got.On == nil || !got.On.Equal(*day(12)) {
+		t.Errorf("from parts: %+v", got)
+	}
+	if got := LastLogged("Turbo", visits, parts); got != nil {
+		t.Errorf("no readings: %+v", got)
+	}
+}

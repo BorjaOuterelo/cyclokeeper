@@ -31,6 +31,7 @@ Strava does have a parts list, but its connector doesn't expose it, so an assist
 
 - **The code decides what is due, not the model.** The assistant only fetches readings and passes them in. The rules are in `internal/maintenance`, free of I/O and fully tested.
 - **Readings are not stored.** Only the odometer logged with a service is kept, because the next due point can't be computed without it.
+- **A part's km can fall back on the log, what is due cannot.** Without a current odometer, `list_parts` gives the km by the last ones logged, with their dates and in a field of its own. An old reading would hide a job that is due, so `list_due` asks for a current one.
 - **Only rides with something to remember are stored**: whether the bike got wet, in the rider's words, with the weather as the source gave it. The rider's answer decides, because the weather misses wet roads and mud. The assistant passes all of it in.
 - **Wet km count extra towards a job, never as distance.** The factor belongs to the job, since rain matters for wax and not for sealant. Real km, statistics and replacement distances stay true.
 - **Work done on the day of a ride counts as done after it.** Only dates are known, and cleaning up after a wet ride is the usual order.
