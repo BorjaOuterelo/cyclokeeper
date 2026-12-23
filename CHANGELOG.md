@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.0](https://github.com/BorjaOuterelo/cyclokeeper/compare/v0.2.0...v0.3.0) (2026-12-23)
+
+
+### Features
+
+* count trainer km on the parts that work indoors ([#7](https://github.com/BorjaOuterelo/cyclokeeper/issues/7)) ([48a4ac2](https://github.com/BorjaOuterelo/cyclokeeper/commit/48a4ac2c2e3bcdc4856a92c0ab8465fd22e84c35))
+
 ## [0.2.0](https://github.com/BorjaOuterelo/cyclokeeper/compare/v0.1.1...v0.2.0) (2026-12-22)
 
 
