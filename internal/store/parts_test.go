@@ -34,7 +34,7 @@ func TestRotatingTwoChains(t *testing.T) {
 	if old == nil || old.ID != two.ID || !old.Retired || old.FinishedKm() != 200 {
 		t.Fatalf("replaced = %+v", old)
 	}
-	if km, err := again.Km(p(1550.0)); err != nil || km != 350 {
+	if km, err := again.Km(maintenance.Odometers{"road": 1550}); err != nil || km != 350 {
 		t.Errorf("chain 1 has %v km, %v; want 350", km, err)
 	}
 	if parts, _ := s.Parts(t.Context()); len(parts) != 2 {
@@ -104,7 +104,7 @@ func TestServiceOnPart(t *testing.T) {
 	if h, _ := s.PartServices(ctx); len(h) != 0 {
 		t.Error("its services should go with the part")
 	}
-	if _, err := s.RemovePart(ctx, one.ID, on("2026-05-01"), 1, true); !errors.Is(err, ErrNotFound) {
+	if _, err := s.RemovePart(ctx, one.ID, on("2026-05-01"), 1, nil, true); !errors.Is(err, ErrNotFound) {
 		t.Errorf("deleted part: %v", err)
 	}
 }
@@ -142,5 +142,105 @@ func TestUpgradeKeepsData(t *testing.T) {
 	h, err := s.History(t.Context(), "", "", 10)
 	if err != nil || len(h) != 1 || *h[0].OdometerKm != 100 || h[0].PartID != nil {
 		t.Errorf("history = %+v, %v", h, err)
+	}
+}
+
+func TestTrainerLink(t *testing.T) {
+	s := withWax(t)
+	ctx := t.Context()
+	for _, b := range []string{"Turbo", "Gravel"} {
+		if err := s.AddBike(ctx, b); err != nil {
+			t.Fatal(err)
+		}
+	}
+	one, _ := fit(t, s, Fit{Part: newChain("1"), Bike: "Road", On: p(on("2026-01-01")), OdometerKm: 1000})
+	tire, _ := fit(t, s, Fit{Part: PartRef{Type: "Rear Tire"}, Bike: "Road", On: p(on("2026-01-01")), OdometerKm: 1000})
+	fit(t, s, Fit{Part: PartRef{Type: "Cassette"}, Bike: "Turbo", OdometerKm: 0})
+	if err := s.SetTrainer(ctx, "turbo", "road", on("2025-12-01"), 400); err == nil {
+		t.Error("before the chain was fitted: want an error")
+	}
+	if err := s.SetTrainer(ctx, "turbo", "road", on("2026-02-01"), 500); err != nil {
+		t.Fatal(err)
+	}
+	for name, l := range map[string][2]string{
+		"itself": {"Gravel", "Gravel"}, "second trainer": {"Gravel", "Road"}, "a trainer as bike": {"Gravel", "Turbo"},
+		"a bike as trainer": {"Road", "Gravel"}, "not linked": {"Gravel", ""}, "unknown": {"Turbo", "Raod"},
+	} {
+		if err := s.SetTrainer(ctx, l[0], l[1], on("2026-02-02"), 500); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	if links, _ := s.Trainers(ctx); len(links) != 1 || links[0] != (Trainer{"Turbo", "Road"}) {
+		t.Fatalf("links = %+v", links)
+	}
+
+	next := Fit{Part: newChain("2"), Bike: "Road", On: p(on("2026-03-01")), OdometerKm: 1100, KeepPrevious: true}
+	if _, _, err := s.FitPart(ctx, next); err == nil {
+		t.Error("the trainer's odometer is required")
+	}
+	onTurbo := next
+	onTurbo.Bike = "Turbo"
+	if _, _, err := s.FitPart(ctx, onTurbo); err == nil {
+		t.Error("the trainer uses the bike's chain: want an error")
+	}
+	if _, err := s.SaveJob(ctx, JobChange{Bike: "Turbo", Name: "Wax", EveryKm: p(300.0), PartType: p("Chain")}); err == nil {
+		t.Error("chain job on the trainer: want an error")
+	}
+	next.TrainerKm = p(750.0)
+	two, old := fit(t, s, next)
+	if old.ID != one.ID || old.FinishedKm() != 350 {
+		t.Errorf("chain 1 did %v km, want 100 outdoors and 250 indoors", old.FinishedKm())
+	}
+	if err := s.SetTrainer(ctx, "Turbo", "", on("2026-04-01"), 800); err != nil {
+		t.Fatal(err)
+	}
+	off, err := s.RemovePart(ctx, two.ID, on("2026-05-01"), 1200, nil, true)
+	if err != nil || off.FinishedKm() != 150 {
+		t.Errorf("chain 2 did %v km, %v; want 150", off.FinishedKm(), err)
+	}
+	off, err = s.RemovePart(ctx, tire.ID, on("2026-05-01"), 1200, nil, true)
+	if err != nil || off.FinishedKm() != 200 {
+		t.Errorf("tyre did %v km, %v; want 200", off.FinishedKm(), err)
+	}
+}
+
+func TestTrainerWithItsOwnChainIsRefused(t *testing.T) {
+	s := withWax(t)
+	if err := s.AddBike(t.Context(), "Turbo"); err != nil {
+		t.Fatal(err)
+	}
+	fit(t, s, Fit{Part: newChain("t"), Bike: "Turbo", OdometerKm: 0})
+	if err := s.SetTrainer(t.Context(), "Turbo", "Road", on("2026-02-01"), 10); err == nil {
+		t.Error("want an error")
+	}
+	if links, _ := s.Trainers(t.Context()); len(links) != 0 {
+		t.Errorf("links = %+v", links)
+	}
+}
+
+func TestUpgradeKeepsParts(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "t.db")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(context.Background(), migrations[0]+migrations[1]+`
+		INSERT INTO bikes (name) VALUES ('Road'), ('Turbo');
+		INSERT INTO parts (type) VALUES ('Chain');
+		INSERT INTO part_uses (part_id, bike_id, fitted_on, fitted_km) VALUES (1, 1, '2026-01-01', 100);
+		PRAGMA user_version = 2;`); err != nil {
+		t.Fatal(err)
+	}
+	_ = db.Close()
+	s := open(t, path)
+	if err := s.SetTrainer(t.Context(), "Turbo", "Road", on("2026-01-02"), 50); err != nil {
+		t.Fatal(err)
+	}
+	parts, err := s.Parts(t.Context())
+	if err != nil || len(parts) != 1 {
+		t.Fatalf("parts = %+v, %v", parts, err)
+	}
+	if km, err := parts[0].Km(maintenance.Odometers{"road": 110, "turbo": 70}); err != nil || km != 30 {
+		t.Errorf("km = %v, %v; want 30", km, err)
 	}
 }

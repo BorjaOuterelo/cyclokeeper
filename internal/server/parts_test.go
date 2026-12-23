@@ -112,3 +112,43 @@ func TestPartHistoryAndMistakes(t *testing.T) {
 		t.Errorf("parts = %+v", list.Parts)
 	}
 }
+
+func TestChainOnTrainer(t *testing.T) {
+	srv, _ := start(t) // today is 2026-05-01
+	c := connect(t, srv.URL)
+	c.must("add_bike", obj{"name": "Road"}, nil)
+	c.must("add_bike", obj{"name": "Turbo"}, nil)
+	c.must("save_job", obj{"bike": "Road", "job": "Wax chain", "every_km": 300, "part_type": "Chain"}, nil)
+	c.must("fit_part", obj{"bike": "Road", "type": "Chain", "odometer_km": 1000, "date": "2026-03-01"}, nil)
+	var jobs listJobsOut
+	c.must("set_trainer", obj{"trainer": "Turbo", "bike": "Road", "trainer_odometer_km": 500, "date": "2026-03-01"}, &jobs)
+	if len(jobs.Trainers) != 1 || jobs.Trainers[0] != (trainerOut{"Turbo", "Road"}) {
+		t.Errorf("trainers = %+v", jobs.Trainers)
+	}
+	due := func(odometers ...obj) dueOut {
+		t.Helper()
+		var out listDueOut
+		c.must("list_due", obj{"odometers": odometers}, &out)
+		return out.Jobs[0]
+	}
+	road, turbo := obj{"bike": "Road", "km": 1100}, obj{"bike": "turbo", "km": 710}
+	if got := due(road); got.Status != "needs_reading" || len(got.Missing) != 1 {
+		t.Errorf("without the trainer: %+v", got)
+	}
+	if got := due(road, turbo); got.Status != "due" {
+		t.Errorf("100 km outdoors and 210 indoors: %+v", got)
+	}
+	wax := obj{"bike": "Road", "job": "Wax chain", "odometer_km": 1100}
+	if c.call("log_service", wax, nil) {
+		t.Error("the trainer's odometer is required")
+	}
+	wax["trainer_odometer_km"] = 710
+	var logged logServiceOut
+	c.must("log_service", wax, &logged)
+	if *logged.Logged.PartKm != 310 {
+		t.Errorf("logged = %+v", logged.Logged)
+	}
+	if got := due(road, turbo); got.Status != "ok" {
+		t.Errorf("after waxing: %+v", got)
+	}
+}

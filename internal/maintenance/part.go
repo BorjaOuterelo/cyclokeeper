@@ -30,15 +30,30 @@ func ParsePartType(s string) (string, error) {
 	return PartTypes[i], nil
 }
 
+// wornOnTrainer are the types that work while the bike is on a direct-drive
+// trainer. The rear wheel is off, taking its cassette, tyre and rotor with it,
+// and nothing else rolls or brakes.
+var wornOnTrainer = []string{
+	"Bottom Bracket", "Chain", "Chainrings", "Crankset", "Front Derailleur", "Front Shifter Cable",
+	"Pedals", "Rear Derailleur", "Rear Shifter Cable", "Saddle", "Shift Levers",
+}
+
+// WornOnTrainer reports whether trainer km count for this type of part.
+func WornOnTrainer(partType string) bool { return slices.Contains(wornOnTrainer, partType) }
+
 // Use is one stretch of a part on a bike. It is open while the part is still
 // fitted: FittedKm is then set and DistanceKm is not. A finished use only needs
 // its distance.
 type Use struct {
+	ID         int64
 	Bike       string
 	FittedOn   *time.Time // nil if unknown, such as parts the bike came with
 	FittedKm   *float64   // the bike's odometer when fitted
 	RemovedOn  *time.Time
 	DistanceKm *float64
+	// Borrowed marks the use on a trainer of a part that stays on its bike. The
+	// part then has two open uses, and both add to its km.
+	Borrowed bool
 }
 
 // Part is one physical part. It can move between bikes or wait on the shelf.
@@ -77,10 +92,10 @@ func (p Part) Label() string {
 	return p.Name + " (" + details + ")"
 }
 
-// Fitted returns the open use, if the part is on a bike.
+// Fitted returns the open use on the part's own bike, if it is on one.
 func (p Part) Fitted() (Use, bool) {
 	for _, u := range p.Uses {
-		if u.DistanceKm == nil {
+		if u.DistanceKm == nil && !u.Borrowed {
 			return u, true
 		}
 	}
@@ -98,30 +113,75 @@ func (p Part) FinishedKm() float64 {
 	return km
 }
 
-// Km is the part's total distance. A fitted part needs its bike's odometer.
-func (p Part) Km(odometer *float64) (float64, error) {
-	u, fitted := p.Fitted()
-	switch {
-	case !fitted:
-		return p.FinishedKm(), nil
-	case odometer == nil:
-		return 0, fmt.Errorf("current odometer of %s in km", u.Bike)
-	case *odometer < *u.FittedKm:
-		return 0, fmt.Errorf("odometer reading %.1f km is below the %.1f km when %s was fitted; check it", *odometer, *u.FittedKm, p.Label())
+// Odometers are current bike distances in km. Build them with Set.
+type Odometers map[string]float64
+
+func odometerKey(bike string) string { return strings.ToLower(strings.TrimSpace(bike)) }
+
+// Set records the odometer of a bike.
+func (o Odometers) Set(bike string, km float64) { o[odometerKey(bike)] = km }
+
+// Get returns the odometer of a bike, or nil if unknown.
+func (o Odometers) Get(bike string) *float64 {
+	if km, ok := o[odometerKey(bike)]; ok {
+		return &km
 	}
-	return p.FinishedKm() + *odometer - *u.FittedKm, nil
+	return nil
+}
+
+// At pairs the readings taken at one moment with the bike the part is on and
+// the trainer that bike is used on, if any. The trainer's reading is then required.
+func (p Part) At(bikeKm float64, trainerKm *float64) (Odometers, error) {
+	o := Odometers{}
+	for _, u := range p.Uses {
+		switch {
+		case u.DistanceKm != nil:
+		case !u.Borrowed:
+			o.Set(u.Bike, bikeKm)
+		case trainerKm == nil:
+			return o, fmt.Errorf("%s is also used on the trainer %s, so trainer_odometer_km is required: the total km of %s at that moment", p.Label(), u.Bike, u.Bike)
+		default:
+			o.Set(u.Bike, *trainerKm)
+		}
+	}
+	return o, nil
+}
+
+// Km is the part's total distance. It needs the odometer of every bike and
+// trainer the part is on now. The error has one line for each problem.
+func (p Part) Km(odometers Odometers) (float64, error) {
+	km := p.FinishedKm()
+	var problems []error
+	for _, u := range p.Uses {
+		if u.DistanceKm != nil {
+			continue
+		}
+		now := odometers.Get(u.Bike)
+		switch {
+		case now == nil:
+			problems = append(problems, fmt.Errorf("current odometer of %s in km", u.Bike))
+		case !(*now >= *u.FittedKm):
+			problems = append(problems, fmt.Errorf("odometer reading %.1f km of %s is below the %.1f km when %s was fitted; check it", *now, u.Bike, *u.FittedKm, p.Label()))
+		default:
+			km += *now - *u.FittedKm
+		}
+	}
+	if len(problems) > 0 {
+		return 0, errors.Join(problems...)
+	}
+	return km, nil
 }
 
 // EvaluatePart works out the state of a job that counts the km of a part. last
 // is the job's latest service on that same part. Without one, the job counts
 // from when the part was new.
-func EvaluatePart(j Job, p Part, last *PartService, odometer *float64, today time.Time) Result {
-	km, err := p.Km(odometer)
+func EvaluatePart(j Job, p Part, last *PartService, odometers Odometers, today time.Time) Result {
+	km, err := p.Km(odometers)
 	if err != nil && j.EveryKm > 0 {
 		// Calendar intervals can still make it due.
-		r := Result{Status: NeedsReading, Missing: []string{err.Error()}}
+		r := Result{Status: NeedsReading, Missing: strings.Split(err.Error(), "\n")}
 		if j.EveryDays > 0 {
-			byDate := EvaluatePart(Job{Bike: j.Bike, Name: j.Name, EveryDays: j.EveryDays}, p, last, odometer, today)
+			byDate := EvaluatePart(Job{Bike: j.Bike, Name: j.Name, EveryDays: j.EveryDays}, p, last, odometers, today)
 			r.Usage = byDate.Usage
 			if byDate.Status.Rank() < r.Status.Rank() {
 				r.Status = byDate.Status

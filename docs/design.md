@@ -33,6 +33,7 @@ Strava does have a parts list, but its connector doesn't expose it, so an assist
 - **A part is a list of uses.** Each use is a stretch on one bike, closed with its distance. Total km is the sum, so rotation and moving between bikes need no special cases, and history can be imported with distances alone.
 - **One part of each type per bike**, with Strava's type names. Fitting one takes off the other, so there is no separate step to forget.
 - **A job can follow a part type.** It then counts the km of the part now fitted, against that part's own last service.
+- **A trainer borrows parts.** It is a bike of its own, as in Strava, linked to the bike used on it. Parts that work indoors get a second open use on the trainer, so both distances add up without copying rides or moving parts back and forth. Which types wear indoors is a fixed list for direct-drive trainers.
 - **MCP is a thin layer** (`internal/server`) over the rules and storage, so another interface can replace or join it.
 - **Names must match.** A misspelt bike is an error, never a silent skip that hides a due job.
 - **SQLite in one file**, with a pure Go driver, so the image is a single static binary with no shell.
