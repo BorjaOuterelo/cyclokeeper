@@ -1,0 +1,206 @@
+package server
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/BorjaOuterelo/cyclokeeper/internal/maintenance"
+	"github.com/BorjaOuterelo/cyclokeeper/internal/store"
+)
+
+type addBikeIn struct {
+	Name string `json:"name" jsonschema:"use the same name as in the user's ride source"`
+}
+
+func (t *tools) addBike(ctx context.Context, _ *mcp.CallToolRequest, in addBikeIn) (*mcp.CallToolResult, listJobsOut, error) {
+	if err := t.store.AddBike(ctx, in.Name); err != nil {
+		return nil, listJobsOut{}, err
+	}
+	return t.listJobs(ctx, nil, empty{})
+}
+
+type updateBikeIn struct {
+	Bike     string   `json:"bike" jsonschema:"bike name from list_jobs"`
+	NewName  *string  `json:"new_name,omitempty"`
+	Retired  *bool    `json:"retired,omitempty" jsonschema:"true stops its reminders and keeps its history; false brings it back"`
+	Kind     *string  `json:"kind,omitempty" jsonschema:"such as road, gravel, mountain, city or trainer"`
+	Brand    *string  `json:"brand,omitempty"`
+	Model    *string  `json:"model,omitempty"`
+	Year     *int     `json:"year,omitempty" jsonschema:"model year"`
+	Size     *string  `json:"size,omitempty" jsonschema:"frame size, such as 54 or M"`
+	WeightKg *float64 `json:"weight_kg,omitempty"`
+	BoughtOn string   `json:"bought_on,omitempty" jsonschema:"YYYY-MM-DD"`
+	Price    *float64 `json:"price,omitempty"`
+	Seller   *string  `json:"seller,omitempty" jsonschema:"where it was bought"`
+	Notes    *string  `json:"notes,omitempty" jsonschema:"anything worth knowing, such as colour, tyre pressures or bike fit; replaces the old notes"`
+}
+
+func (t *tools) updateBike(ctx context.Context, _ *mcp.CallToolRequest, in updateBikeIn) (*mcp.CallToolResult, listJobsOut, error) {
+	bought, err := t.optionalDate(in.BoughtOn)
+	if err != nil {
+		return nil, listJobsOut{}, err
+	}
+	if err := t.store.UpdateBike(ctx, in.Bike, store.BikeChange{
+		NewName: in.NewName, Retired: in.Retired, Kind: in.Kind, Brand: in.Brand, Model: in.Model, Year: in.Year, Size: in.Size,
+		WeightKg: in.WeightKg, BoughtOn: bought, Price: in.Price, Seller: in.Seller, Notes: in.Notes,
+	}); err != nil {
+		return nil, listJobsOut{}, err
+	}
+	return t.listJobs(ctx, nil, empty{})
+}
+
+type showBikeIn struct {
+	Bike  string `json:"bike" jsonschema:"bike name from list_jobs"`
+	Limit int    `json:"limit,omitempty" jsonschema:"how many diary entries, newest first; 20 if omitted, 500 at most"`
+}
+
+type bikeOut struct {
+	Name     string   `json:"name"`
+	Retired  bool     `json:"retired,omitempty"`
+	Kind     string   `json:"kind,omitempty"`
+	Brand    string   `json:"brand,omitempty"`
+	Model    string   `json:"model,omitempty"`
+	Year     int      `json:"year,omitempty" jsonschema:"model year"`
+	Size     string   `json:"size,omitempty"`
+	WeightKg float64  `json:"weight_kg,omitempty"`
+	BoughtOn string   `json:"bought_on,omitempty"`
+	Price    *float64 `json:"price,omitempty"`
+	Seller   string   `json:"seller,omitempty"`
+	Notes    string   `json:"notes,omitempty"`
+}
+
+type bikePartOut struct {
+	ID       int64    `json:"id"`
+	Type     string   `json:"type"`
+	Name     string   `json:"name,omitempty"`
+	Brand    string   `json:"brand,omitempty"`
+	Model    string   `json:"model,omitempty"`
+	Km       *float64 `json:"km,omitempty" jsonschema:"its total km, on every bike"`
+	AsOf     string   `json:"as_of,omitempty" jsonschema:"the km are from this day, not from today"`
+	FittedOn string   `json:"fitted_on,omitempty"`
+	Shared   []string `json:"shared_with,omitempty" jsonschema:"other bikes that use it too"`
+}
+
+type yearOut struct {
+	Year     int      `json:"year"`
+	Km       *float64 `json:"km,omitempty" jsonschema:"km between the odometers of km_from and km_to; not the whole year if those days are not near its ends"`
+	KmFrom   string   `json:"km_from,omitempty"`
+	KmTo     string   `json:"km_to,omitempty"`
+	Services int      `json:"services"`
+	Cost     float64  `json:"service_cost,omitempty" jsonschema:"what those services cost, as far as noted"`
+}
+
+type entryOut struct {
+	Date      string   `json:"date"`
+	Kind      string   `json:"kind" jsonschema:"service, parts or ride"`
+	What      string   `json:"what"`
+	Km        *float64 `json:"km,omitempty" jsonschema:"the bike's odometer, or for a ride its length"`
+	Cost      *float64 `json:"cost,omitempty"`
+	ServiceID int64    `json:"service_id,omitempty" jsonschema:"for update_service"`
+}
+
+type showBikeOut struct {
+	Bike         bikeOut       `json:"bike"`
+	OdometerKm   *float64      `json:"odometer_km,omitempty"`
+	OdometerDate string        `json:"odometer_date,omitempty"`
+	Parts        []bikePartOut `json:"parts" jsonschema:"what is on it now"`
+	Jobs         []dueOut      `json:"jobs" jsonschema:"its recurring jobs, most urgent first"`
+	Advice       []adviceOut   `json:"advice,omitempty" jsonschema:"advice from past services, still open"`
+	Years        []yearOut     `json:"years,omitempty"`
+	Diary        []entryOut    `json:"diary" jsonschema:"what happened to it, newest first"`
+	More         int           `json:"more,omitempty" jsonschema:"how many older entries were left out"`
+}
+
+func (t *tools) showBike(ctx context.Context, _ *mcp.CallToolRequest, in showBikeIn) (*mcp.CallToolResult, showBikeOut, error) {
+	out := showBikeOut{Parts: []bikePartOut{}, Jobs: []dueOut{}, Diary: []entryOut{}}
+	bikes, err := t.store.Bikes(ctx)
+	if err != nil {
+		return nil, out, err
+	}
+	if _, err := readOdometers([]odometerIn{{Bike: in.Bike}}, bikes); err != nil {
+		return nil, out, err
+	}
+	b := bikes[slices.IndexFunc(bikes, func(b store.Bike) bool { return key(b.Name) == key(in.Bike) })]
+	out.Bike = bikeOut{b.Name, b.Retired, b.Kind, b.Brand, b.Model, b.Year, b.Size, b.WeightKg, dateString(b.BoughtOn), b.Price, b.Seller, b.Notes}
+
+	parts, err := t.store.Parts(ctx)
+	if err != nil {
+		return nil, out, err
+	}
+	visits, err := t.store.History(ctx, store.VisitFilter{Bike: b.Name})
+	if err != nil {
+		return nil, out, err
+	}
+	rides, err := t.store.Rides(ctx, b.Name, nil)
+	if err != nil {
+		return nil, out, err
+	}
+	readings, err := t.store.Odometers(ctx, b.Name, nil)
+	if err != nil {
+		return nil, out, err
+	}
+	known, err := t.known(ctx, nil, bikes, parts, t.now())
+	if err != nil {
+		return nil, out, err
+	}
+	if last := maintenance.LastLogged(b.Name, readings, visits, parts); last != nil {
+		out.OdometerKm, out.OdometerDate = round(last.Km), dateString(last.On)
+	}
+	for _, p := range parts {
+		i := slices.IndexFunc(p.Uses, func(u maintenance.Use) bool { return u.Bike == b.Name && u.DistanceKm == nil })
+		if i < 0 {
+			continue
+		}
+		on := bikesNow(p)
+		o := bikePartOut{ID: p.ID, Type: p.Type, Name: p.Name, Brand: p.Brand, Model: p.Model, FittedOn: dateString(p.Uses[i].FittedOn),
+			Shared: slices.DeleteFunc(slices.Clone(on), func(s string) bool { return s == b.Name })}
+		if km, err := p.Km(known.all); err == nil {
+			o.Km, o.AsOf = round(km), asOf(known.oldOf(on...))
+		}
+		out.Parts = append(out.Parts, o)
+	}
+	slices.SortStableFunc(out.Parts, func(a, b bikePartOut) int { return strings.Compare(a.Type, b.Type) })
+
+	_, due, err := t.listDue(ctx, nil, listDueIn{})
+	if err != nil {
+		return nil, out, fmt.Errorf("what is due: %w", err)
+	}
+	for _, j := range due.Jobs {
+		if j.Bike == b.Name {
+			out.Jobs = append(out.Jobs, j)
+		}
+	}
+	for _, a := range due.Advice {
+		if a.Bike == b.Name {
+			out.Advice = append(out.Advice, a)
+		}
+	}
+	for _, y := range maintenance.Years(b.Name, readings, visits, parts) {
+		o := yearOut{Year: y.Year, KmFrom: dateString(y.From), KmTo: dateString(y.To), Services: y.Services, Cost: y.Cost}
+		if y.Km != nil {
+			o.Km = round(*y.Km)
+		}
+		out.Years = append(out.Years, o)
+	}
+	entries := maintenance.Diary(b.Name, visits, parts, rides)
+	limit := 20
+	if in.Limit > 0 {
+		limit = min(in.Limit, 500)
+	}
+	if len(entries) > limit {
+		out.More = len(entries) - limit
+		entries = entries[:limit]
+	}
+	for _, e := range entries {
+		o := entryOut{Date: e.On.Format(maintenance.DateLayout), Kind: e.Kind, What: e.Text, Cost: e.Cost, ServiceID: e.ServiceID}
+		if e.Km != nil {
+			o.Km = round(*e.Km)
+		}
+		out.Diary = append(out.Diary, o)
+	}
+	return nil, out, nil
+}

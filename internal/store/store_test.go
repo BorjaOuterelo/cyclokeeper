@@ -165,13 +165,13 @@ func TestRenameAndRetire(t *testing.T) {
 	if err := s.AddBike(ctx, "Gravel"); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.UpdateBike(ctx, "Road", p("gravel"), nil); err == nil {
+	if err := s.UpdateBike(ctx, "Road", BikeChange{NewName: p("gravel")}); err == nil {
 		t.Error("name in use: want an error")
 	}
-	if err := s.UpdateBike(ctx, "road", p("Aero"), p(true)); err != nil {
+	if err := s.UpdateBike(ctx, "road", BikeChange{NewName: p("Aero"), Retired: p(true)}); err != nil {
 		t.Fatal(err)
 	}
-	if b, _ := s.Bikes(ctx); len(b) != 2 || b[0] != (Bike{"Aero", true}) {
+	if b, _ := s.Bikes(ctx); len(b) != 2 || b[0] != (Bike{Name: "Aero", Retired: true}) {
 		t.Errorf("bikes = %+v", b)
 	}
 	if _, err := s.SaveJob(ctx, JobChange{Bike: "Gravel", Name: "Check", EveryDays: p(30)}); err != nil {

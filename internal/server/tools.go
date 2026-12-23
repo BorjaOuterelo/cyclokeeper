@@ -20,7 +20,7 @@ import (
 // instructions reach the assistant when it connects. Some clients cut them at
 // maxInstructions, or read only the first 512 characters with care, so the
 // details are in the guides.
-const instructions = `Cyclokeeper tracks recurring bike maintenance (chain waxing, wear checks, tubeless sealant, fork service and so on) and the parts on each bike with their km. It works out what is due: report its answer and do not recalculate it. It fetches no rides itself: you bring the distances from the user's own ride source, whichever they use (such as Strava's MCP server, a bike computer's app or a file), or from the user.
+const instructions = `Cyclokeeper is the diary of the user's bikes: what each is like, its parts and their km, the services done, and which recurring jobs are due (sealant, brakes, chain, suspension and so on). It works out what is due: report its answer and do not recalculate it. It fetches no rides itself: you bring the distances from the user's own ride source, whichever they use (such as Strava's MCP server, a bike computer's app or a file), or from the user.
 
 This is the short version. Before the first task of a kind, call get_guide with its topic:
 - services: logging work, workshop visits, top-ups, jobs never logged.
@@ -33,6 +33,8 @@ Readings:
 - Get today's yourself and save them with save_odometers before list_due or list_parts, which then use them. For a part used on two bikes, save both. Ask the user only if you have no ride source.
 - An answer with as_of or last_known_km rests on an older reading: give its date.
 - Hours: the moving time of rides on that bike since the date list_due gives. Never estimate it.
+
+About a bike: call show_bike and tell the user about the whole bike, not only its chain. Save details they mention, such as size or weight, with update_bike.
 
 What is due:
 - Call list_due. If a job comes back as needs_reading, get what "missing" asks for and call it again.
@@ -53,7 +55,7 @@ Use the exact bike and job names from list_jobs. Ask before creating a bike or j
 type Store interface {
 	AddBike(ctx context.Context, name string) error
 	Bikes(ctx context.Context) ([]store.Bike, error)
-	UpdateBike(ctx context.Context, name string, newName *string, retired *bool) error
+	UpdateBike(ctx context.Context, name string, c store.BikeChange) error
 	Jobs(ctx context.Context) ([]maintenance.Job, error)
 	SaveJob(ctx context.Context, c store.JobChange) (maintenance.Job, error)
 	LogVisit(ctx context.Context, v maintenance.Visit, others maintenance.Odometers) (maintenance.Visit, error)
@@ -342,30 +344,6 @@ func (t *tools) optionalDate(s string) (*time.Time, error) {
 	return &d, err
 }
 
-type addBikeIn struct {
-	Name string `json:"name" jsonschema:"use the same name as in the user's ride source"`
-}
-
-func (t *tools) addBike(ctx context.Context, _ *mcp.CallToolRequest, in addBikeIn) (*mcp.CallToolResult, listJobsOut, error) {
-	if err := t.store.AddBike(ctx, in.Name); err != nil {
-		return nil, listJobsOut{}, err
-	}
-	return t.listJobs(ctx, nil, empty{})
-}
-
-type updateBikeIn struct {
-	Bike    string  `json:"bike" jsonschema:"bike name from list_jobs"`
-	NewName *string `json:"new_name,omitempty"`
-	Retired *bool   `json:"retired,omitempty" jsonschema:"true stops its reminders and keeps its history; false brings it back"`
-}
-
-func (t *tools) updateBike(ctx context.Context, _ *mcp.CallToolRequest, in updateBikeIn) (*mcp.CallToolResult, listJobsOut, error) {
-	if err := t.store.UpdateBike(ctx, in.Bike, in.NewName, in.Retired); err != nil {
-		return nil, listJobsOut{}, err
-	}
-	return t.listJobs(ctx, nil, empty{})
-}
-
 type saveJobIn struct {
 	Bike       string   `json:"bike" jsonschema:"an existing bike"`
 	Job        string   `json:"job" jsonschema:"short name, such as Wax chain"`
@@ -461,9 +439,11 @@ func (t *tools) register(s *mcp.Server) {
 	addTool(s, &mcp.Tool{Name: "delete_service", Annotations: edit,
 		Description: "Delete one service logged by mistake, with all its work."}, t.deleteService)
 	addTool(s, &mcp.Tool{Name: "add_bike", Annotations: add,
-		Description: "Add a bike. Adding one that exists changes nothing."}, t.addBike)
+		Description: "Add a bike. Adding one that exists changes nothing. Save its details with update_bike."}, t.addBike)
 	addTool(s, &mcp.Tool{Name: "update_bike", Annotations: edit,
-		Description: "Rename a bike, retire it, or bring it back."}, t.updateBike)
+		Description: "Save what a bike is like (kind, brand, model, size, weight, price, notes), rename it, retire it, or bring it back. Omitted fields keep their value."}, t.updateBike)
+	addTool(s, &mcp.Tool{Name: "show_bike", Annotations: read,
+		Description: "Show everything about one bike: what it is like, its odometer, the parts on it with their km, what is due, km and costs per year, and its diary of services, part changes and noted rides."}, t.showBike)
 	addTool(s, &mcp.Tool{Name: "save_job", Annotations: edit,
 		Description: "Create a recurring job or change an existing one by the same name. Omitted fields keep their value. With several intervals, whichever runs out first makes it due."}, t.saveJob)
 	addTool(s, &mcp.Tool{Name: "list_parts", Annotations: read,

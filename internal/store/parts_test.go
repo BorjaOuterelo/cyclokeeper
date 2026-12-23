@@ -196,7 +196,7 @@ func TestSharedChain(t *testing.T) {
 			t.Errorf("%s: accepted", name)
 		}
 	}
-	if err := s.UpdateBike(ctx, "Turbo", nil, p(true)); err == nil {
+	if err := s.UpdateBike(ctx, "Turbo", BikeChange{Retired: p(true)}); err == nil {
 		t.Error("retiring a bike that shares: want an error")
 	}
 
