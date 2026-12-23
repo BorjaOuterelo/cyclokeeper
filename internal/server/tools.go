@@ -50,6 +50,15 @@ Wet and muddy rides:
 - Save the answer with log_ride, whether yes or no: the source's weather as it is, and what the user said in their own words in note. Also save a ride the user calls wet unasked.
 - A job with wet_factor counts each wet km as that many km, so list_due makes it due sooner. The real km never change: do not adjust an odometer for the weather. If the waxing or brake pad job of a bike with wet rides has no wet_factor, offer 2 as a first guess.
 
+Wax in the pot:
+- A pot is reused for many waxings, and each chain brings some dirt in. If the user waxes in a pot, offer to track it with save_wax: product, day it was filled, additives. If chains waxed in it are already logged, ask, then give past_job to count them.
+- Give wax_id with every waxing in a pot. With two pots, give the clean one the chain goes in last.
+- list_due says when to change the wax, if it has limits. Offer to set them from the maker's guidance for that product. If there is none, a common guide is 30 waxings or 8000 km on the road, and 5000 km off-road or in frequent rain.
+- Fresh wax in the same pot is a new filling: save_wax with replaces. Additives do not carry over, so ask what went in.
+- Record an additive with add, and its maker's limit in max_pieces. For example, Silca's StripChip takes one piece for each factory-new chain and at most 6 in a pot. Its EnduranceChip and SpeedChip go in once, 1 or 2 for each 250 g of wax.
+- Any brand works. Never assume one: ask what the user uses, and take advice on intervals, additives and top-ups from that maker. A maker's distance is for good, dry conditions, so the user's own record of how far waxings last counts for more.
+- After a change of wax or additive, compare in list_waxes how far waxings last, and suggest another job interval only when there are several to compare. An additive that makes wax last longer does not change the interval by itself.
+
 If something was entered wrong, undo_last takes back the latest change. For older mistakes use update_service, update_part or correct_use. Say what was undone.
 Use the exact bike and job names from list_jobs. Ask before creating a bike or job the user did not mention.`
 
@@ -81,6 +90,8 @@ type Store interface {
 	StopSharing(ctx context.Context, bike, with string, types []string, on time.Time, withKm float64) error
 	SaveRide(ctx context.Context, id int64, r maintenance.Ride) (maintenance.Ride, error)
 	Rides(ctx context.Context, bike string, since *time.Time) ([]maintenance.Ride, error)
+	SaveWax(ctx context.Context, c store.WaxChange) (maintenance.Wax, error)
+	Waxes(ctx context.Context) ([]maintenance.Wax, error)
 	UndoLast(ctx context.Context) (undone store.Change, previous *store.Change, err error)
 	Ping(ctx context.Context) error
 }
@@ -177,9 +188,9 @@ type listDueIn struct {
 }
 
 type dueOut struct {
-	Bike     string   `json:"bike"`
+	Bike     string   `json:"bike" jsonschema:"empty for the wax in a pot, which serves any bike"`
 	Job      string   `json:"job"`
-	Part     string   `json:"part,omitempty"`
+	Part     string   `json:"part,omitempty" jsonschema:"the part, or the pot of wax"`
 	Status   string   `json:"status" jsonschema:"due, soon, needs_reading, never_logged or ok"`
 	Usage    []string `json:"usage,omitempty"`
 	LastDone string   `json:"last_done,omitempty" jsonschema:"for a job never logged, where it counts from"`
@@ -230,6 +241,10 @@ func (t *tools) listDue(ctx context.Context, _ *mcp.CallToolRequest, in listDueI
 		return nil, out, err
 	}
 	advice, err := t.store.History(ctx, store.VisitFilter{OpenAdvice: true})
+	if err != nil {
+		return nil, out, err
+	}
+	waxes, err := t.store.Waxes(ctx)
 	if err != nil {
 		return nil, out, err
 	}
@@ -286,6 +301,7 @@ func (t *tools) listDue(ctx context.Context, _ *mcp.CallToolRequest, in listDueI
 		out.Jobs = append(out.Jobs, d)
 	}
 	out.Jobs = append(out.Jobs, replacementsDue(parts, retired, odometers, today)...)
+	out.Jobs = append(out.Jobs, waxChangesDue(waxes)...)
 	for _, v := range advice {
 		out.Advice = append(out.Advice, adviceOut{v.ID, v.Bike, v.DoneOn.Format(maintenance.DateLayout), v.Advice})
 	}
@@ -474,6 +490,10 @@ func (t *tools) register(s *mcp.Server) {
 		Description: "Save whether a ride was wet or muddy, with its weather and the user's note. Wet km count extra for jobs with a wet_factor; real km stay as they are. Logging the same ride again corrects it."}, t.logRide)
 	addTool(s, &mcp.Tool{Name: "list_rides", Annotations: read,
 		Description: "List the rides whose conditions were saved, wet or not, newest first. It is not a list of all rides."}, t.listRides)
+	addTool(s, &mcp.Tool{Name: "save_wax", Annotations: change,
+		Description: "Record fresh wax in a pot, or change a filling: its product, additives such as chips, and when to change it."}, t.saveWax)
+	addTool(s, &mcp.Tool{Name: "list_waxes", Annotations: read,
+		Description: "List the wax in each pot, with additives, how much it has been used, whether to change it, and how far each waxing lasted. Past fillings are included, to compare waxes."}, t.listWaxes)
 	addTool(s, &mcp.Tool{Name: "undo_last", Annotations: change,
 		Description: "Take back the latest change to the log, whatever it was. Each call goes one change further back, up to 100."}, t.undoLast)
 }

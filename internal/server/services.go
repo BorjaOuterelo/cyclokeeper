@@ -19,6 +19,7 @@ type workFields struct {
 	Measurements []maintenance.Measurement `json:"measurements,omitempty"`
 	PartID       *int64                    `json:"part_id,omitempty" jsonschema:"which part, if not the one now on the bike; also for one-off work on a part"`
 	PartKm       *float64                  `json:"part_km,omitempty" jsonschema:"that part's total km when it was done, if the odometer cannot tell"`
+	WaxID        *int64                    `json:"wax_id,omitempty" jsonschema:"for a waxing, the wax used, from list_waxes; 0 if it was none of those"`
 }
 
 type workIn struct {
@@ -28,7 +29,7 @@ type workIn struct {
 }
 
 func (w workFields) work() maintenance.Work {
-	return maintenance.Work{Job: w.Job, TopUp: w.TopUp, Products: w.Products, Measurements: w.Measurements, PartID: w.PartID, PartKm: w.PartKm}
+	return maintenance.Work{Job: w.Job, TopUp: w.TopUp, Products: w.Products, Measurements: w.Measurements, PartID: w.PartID, PartKm: w.PartKm, WaxID: w.WaxID}
 }
 
 func toWork(in []workIn) []maintenance.Work {
@@ -51,6 +52,8 @@ type workOut struct {
 	Part         string                    `json:"part,omitempty"`
 	PartID       *int64                    `json:"part_id,omitempty"`
 	PartKm       *float64                  `json:"part_km,omitempty"`
+	Wax          string                    `json:"wax,omitempty"`
+	WaxID        *int64                    `json:"wax_id,omitempty"`
 }
 
 type serviceOut struct {
@@ -72,7 +75,7 @@ func toServiceOut(v maintenance.Visit) serviceOut {
 	out := serviceOut{ID: v.ID, Bike: v.Bike, Date: v.DoneOn.Format(maintenance.DateLayout), OdometerKm: v.OdometerKm, DoneBy: v.DoneBy,
 		Work: []workOut{}, Cost: v.Cost, LabourCost: v.LabourCost, PartsCost: v.PartsCost, Note: v.Note, Advice: v.Advice, AdviceDone: v.AdviceDone}
 	for _, w := range v.Work {
-		o := workOut{Job: w.Job, Title: w.Title, TopUp: w.TopUp, Products: w.Products, Measurements: w.Measurements, Note: w.Note, Part: w.Part, PartID: w.PartID}
+		o := workOut{Job: w.Job, Title: w.Title, TopUp: w.TopUp, Products: w.Products, Measurements: w.Measurements, Note: w.Note, Part: w.Part, PartID: w.PartID, Wax: w.Wax, WaxID: w.WaxID}
 		if w.PartKm != nil {
 			o.PartKm = round(*w.PartKm)
 		}
@@ -113,7 +116,7 @@ func (t *tools) logService(ctx context.Context, _ *mcp.CallToolRequest, in logSe
 	work := toWork(in.Work)
 	if len(work) == 0 {
 		work = []maintenance.Work{in.work()}
-	} else if in.Job != "" || in.TopUp || in.Products != "" || in.Measurements != nil || in.PartID != nil || in.PartKm != nil {
+	} else if in.Job != "" || in.TopUp || in.Products != "" || in.Measurements != nil || in.PartID != nil || in.PartKm != nil || in.WaxID != nil {
 		return nil, logServiceOut{}, errors.New("give job and its details, or work, not both")
 	}
 	v, err := t.store.LogVisit(ctx, maintenance.Visit{

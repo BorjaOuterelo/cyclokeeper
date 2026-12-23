@@ -40,6 +40,9 @@ func addVisit(ctx context.Context, tx *sql.Tx, v maintenance.Visit, others maint
 	if err := saveWork(ctx, tx, v, others); err != nil {
 		return out, err
 	}
+	if err := checkWaxDates(ctx, tx); err != nil {
+		return out, err
+	}
 	return oneVisit(ctx, tx, v.ID)
 }
 
@@ -98,6 +101,9 @@ func (s *Store) UpdateVisit(ctx context.Context, id int64, c VisitChange) (out m
 				return err
 			}
 		}
+		if err := checkWaxDates(ctx, tx); err != nil {
+			return err
+		}
 		out, err = oneVisit(ctx, tx, id)
 		return err
 	})
@@ -143,6 +149,9 @@ func saveWork(ctx context.Context, tx *sql.Tx, v maintenance.Visit, others maint
 		case job.EveryKm > 0 && v.OdometerKm == nil:
 			return fmt.Errorf("%q counts km, so the odometer of %s when it was done is required", job.Name, v.Bike)
 		}
+		if err := resolveWax(ctx, tx, &w); err != nil {
+			return err
+		}
 		if w.Measurements == nil {
 			w.Measurements = []maintenance.Measurement{}
 		}
@@ -150,9 +159,9 @@ func saveWork(ctx context.Context, tx *sql.Tx, v maintenance.Visit, others maint
 		if err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO work (visit_id, job_id, title, top_up, products, note, measurements, part_id, part_km)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, v.ID, jobID, strings.TrimSpace(w.Title), w.TopUp, w.Products, w.Note,
-			string(measurements), w.PartID, w.PartKm); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO work (visit_id, job_id, title, top_up, products, note, measurements, part_id, part_km, wax_id)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, v.ID, jobID, strings.TrimSpace(w.Title), w.TopUp, w.Products, w.Note,
+			string(measurements), w.PartID, w.PartKm, w.WaxID); err != nil {
 			return err
 		}
 	}
@@ -328,19 +337,23 @@ func loadVisits(ctx context.Context, q querier, where string, args ...any) ([]ma
 	}
 	work, err := collect(ctx, q, func(r *sql.Rows) (w row, err error) {
 		var measurements string
-		var job, kind, name, brand, model sql.NullString
+		var job, kind, name, brand, model, wax, product sql.NullString
 		if err = r.Scan(&w.visitID, &job, &w.Title, &w.TopUp, &w.Products, &w.Note, &measurements, &w.PartID, &w.PartKm,
-			&kind, &name, &brand, &model); err != nil {
+			&kind, &name, &brand, &model, &w.WaxID, &wax, &product); err != nil {
 			return
 		}
 		w.Job = job.String
 		if w.PartID != nil {
 			w.Part = maintenance.Part{ID: *w.PartID, Type: kind.String, Name: name.String, Brand: brand.String, Model: model.String}.Label()
 		}
+		if w.WaxID != nil {
+			w.Wax = maintenance.Wax{ID: *w.WaxID, Name: wax.String, Product: product.String}.Label()
+		}
 		err = json.Unmarshal([]byte(measurements), &w.Measurements)
 		return
-	}, `SELECT w.visit_id, j.name, w.title, w.top_up, w.products, w.note, w.measurements, w.part_id, w.part_km, p.type, p.name, p.brand, p.model
-		FROM work w LEFT JOIN jobs j ON j.id = w.job_id LEFT JOIN parts p ON p.id = w.part_id ORDER BY w.id`)
+	}, `SELECT w.visit_id, j.name, w.title, w.top_up, w.products, w.note, w.measurements, w.part_id, w.part_km, p.type, p.name, p.brand, p.model,
+			w.wax_id, x.name, x.product
+		FROM work w LEFT JOIN jobs j ON j.id = w.job_id LEFT JOIN parts p ON p.id = w.part_id LEFT JOIN waxes x ON x.id = w.wax_id ORDER BY w.id`)
 	if err != nil {
 		return nil, err
 	}

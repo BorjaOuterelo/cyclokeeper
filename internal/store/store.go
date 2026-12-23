@@ -108,6 +108,19 @@ ALTER TABLE jobs ADD COLUMN wet_factor REAL NOT NULL DEFAULT 0;
 ALTER TABLE jobs ADD COLUMN start_on TEXT;
 ALTER TABLE jobs ADD COLUMN start_km REAL;
 
+-- One filling of a pot of wax. Additives are a list, as measurements are.
+CREATE TABLE waxes (
+	id          INTEGER PRIMARY KEY,
+	name        TEXT NOT NULL COLLATE NOCASE,
+	product     TEXT NOT NULL DEFAULT '',
+	notes       TEXT NOT NULL DEFAULT '',
+	filled_on   TEXT NOT NULL,
+	emptied_on  TEXT,
+	max_waxings INTEGER NOT NULL DEFAULT 0,
+	max_km      REAL NOT NULL DEFAULT 0,
+	additives   TEXT NOT NULL DEFAULT '[]'
+);
+
 -- A visit holds one or more pieces of work. Each old service becomes a visit
 -- with one, and keeps its number.
 CREATE TABLE visits (
@@ -134,6 +147,7 @@ CREATE TABLE work (
 	measurements TEXT NOT NULL DEFAULT '[]',
 	part_id      INTEGER REFERENCES parts(id) ON DELETE CASCADE,
 	part_km      REAL,
+	wax_id       INTEGER REFERENCES waxes(id),
 	CHECK ((job_id IS NULL) = (title <> ''))
 );
 INSERT INTO visits (id, bike_id, done_on, odometer_km, cost, note)

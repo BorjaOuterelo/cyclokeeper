@@ -174,7 +174,7 @@ func logFittings(ctx context.Context, tx *sql.Tx, parts []maintenance.Part, merg
 		}
 		km := kmBefore(merged, first)
 		if _, err := addVisit(ctx, tx, maintenance.Visit{Bike: first.Bike, DoneOn: *first.FittedOn, OdometerKm: first.FittedKm,
-			Work: []maintenance.Work{{Job: job, PartID: &merged.ID, PartKm: &km}}}, nil); err != nil {
+			Work: []maintenance.Work{{Job: job, PartID: &merged.ID, PartKm: &km, WaxID: new(int64)}}}, nil); err != nil {
 			return err
 		}
 	}

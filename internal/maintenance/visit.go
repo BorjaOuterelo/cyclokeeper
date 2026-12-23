@@ -25,6 +25,8 @@ type Work struct {
 	PartID       *int64   // the part it was done on, if any
 	PartKm       *float64 // that part's total km at that moment
 	Part         string   // the part's label, filled in when reading
+	WaxID        *int64   // the filling of the pot it used, if any; 0 when saving says none
+	Wax          string   // the wax's label, filled in when reading
 }
 
 // Visit is everything done to a bike in one go, at home or in a workshop.

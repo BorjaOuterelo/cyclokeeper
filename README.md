@@ -95,6 +95,16 @@ Wet rides strip wax and wear brake pads sooner. Say how much on the job:
 
 When your ride source shows rain, or your ride's title mentions mud, the assistant asks whether the bike got wet. Your answer is saved with the weather, so later checks know about it: after 100 wet and 60 dry km, the wax is at 260 of 300 km. The chain's real distance stays 160 km.
 
+### The wax in the pot
+
+A pot of wax serves many waxings, and each chain leaves a little dirt in it. Tell the assistant what is in yours:
+
+> I filled the pot with hot wax on 1 March and added an endurance chip. Remind me to change it after 30 waxings or 8,000 km.
+
+Each waxing then notes which wax it used. "What's due" says when the pot needs fresh wax, and you can ask how far a waxing lasts with one wax or another. An additive can have a limit of its own, such as at most six stripping chips in one pot. Any brand works.
+
+The km are what the chains had ridden before each waxing in that pot, since that riding is what brings the dirt.
+
 ### Wheels and other sets
 
 Give the parts you swap together a set name, and swap them in one sentence:
@@ -156,6 +166,8 @@ In an assistant that can run scheduled tasks with your connectors, schedule this
 | `share_parts` | Shares parts between two bikes, or a bike and a trainer |
 | `log_ride` | Saves whether a ride was wet or muddy, with its weather and your note |
 | `list_rides` | Lists the rides saved that way |
+| `save_wax` | Records fresh wax in a pot, its additives and when to change it |
+| `list_waxes` | Lists the wax in each pot, how used it is and how far its waxings lasted |
 | `undo_last` | Takes back the latest change |
 
 ## Settings
