@@ -134,14 +134,14 @@ func TestLastLogged(t *testing.T) {
 		{Bike: "Road", DoneOn: *day(20)}, // no reading
 		{Bike: "Gravel", DoneOn: *day(21), OdometerKm: km(5000)},
 	}
-	if got := LastLogged("Road", visits, nil); got == nil || got.Km != 900 || !got.On.Equal(*day(9)) {
+	if got := LastLogged("Road", nil, visits, nil); got == nil || got.Km != 900 || !got.On.Equal(*day(9)) {
 		t.Errorf("from services: %+v", got)
 	}
 	parts := []Part{{Uses: []Use{{Bike: "Road", FittedKm: km(950)}, {Bike: "Road", FittedKm: km(950), FittedOn: day(12)}, {Bike: "Road", DistanceKm: km(40)}}}}
-	if got := LastLogged("Road", visits, parts); got == nil || got.Km != 950 || got.On == nil || !got.On.Equal(*day(12)) {
+	if got := LastLogged("Road", nil, visits, parts); got == nil || got.Km != 950 || got.On == nil || !got.On.Equal(*day(12)) {
 		t.Errorf("from parts: %+v", got)
 	}
-	if got := LastLogged("Turbo", visits, parts); got != nil {
+	if got := LastLogged("Turbo", nil, visits, parts); got != nil {
 		t.Errorf("no readings: %+v", got)
 	}
 }

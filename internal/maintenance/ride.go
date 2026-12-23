@@ -6,14 +6,17 @@ import (
 	"time"
 )
 
-// Ride is one ride whose conditions are worth remembering. Only the rider can
+// Ride is one ride, from any ride log. Only the rider can
 // say if the bike got wet: the weather of the ride source misses wet roads and mud.
 type Ride struct {
 	ID       int64
 	Bike     string
 	On       time.Time
 	Km       float64
+	Hours    float64 // moving time; 0 is unknown
+	Title    string
 	Wet      bool    // the rider's answer
+	WetKnown bool    // false until the rider has said
 	Note     string  // the rider's own words
 	SourceID string  // the ride's id in its source, so that it is noted once
 	Weather  Weather // as the ride source gives it
@@ -31,6 +34,9 @@ type Weather struct {
 func (r Ride) Validate() error {
 	if !(r.Km > 0 && r.Km < 5000) { // also catches NaN, and metres given as km
 		return errors.New("the ride's km must be above 0 and below 5000")
+	}
+	if !(r.Hours >= 0 && r.Hours < 500) {
+		return errors.New("the ride's hours must be between 0 and 500")
 	}
 	return nil
 }

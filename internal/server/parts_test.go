@@ -292,7 +292,7 @@ func TestMissingPartKmSayWhereToGetThem(t *testing.T) {
 	}
 	got := list(obj{"bike": "Road", "km": 1100})
 	for _, p := range got.Parts {
-		if p.Type == "Rear Derailleur" && (p.LastKnownKm == nil || *p.LastKnownKm != 100 || p.LastKnownFrom[0] != "Road at 1100.0 km, as given now") {
+		if p.Type == "Rear Derailleur" && (p.LastKnownKm == nil || *p.LastKnownKm != 100 || p.LastKnownFrom[0] != "Road at 1100.0 km today") {
 			t.Errorf("part given, part logged: %v, %v", p.LastKnownKm, p.LastKnownFrom)
 		}
 		if p.Type == "Saddle" && p.LastKnownKm != nil {

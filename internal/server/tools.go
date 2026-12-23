@@ -20,7 +20,7 @@ import (
 // instructions reach the assistant when it connects. Some clients cut them at
 // maxInstructions, or read only the first 512 characters with care, so the
 // details are in the guides.
-const instructions = `Cyclokeeper tracks recurring bike maintenance (chain waxing, wear checks, tubeless sealant, fork service and so on) and the parts on each bike with their km. It works out what is due: report its answer and do not recalculate it. It has no ride data, so take current distances from the user's own ride source, such as Strava's official connector, or ask the user.
+const instructions = `Cyclokeeper tracks recurring bike maintenance (chain waxing, wear checks, tubeless sealant, fork service and so on) and the parts on each bike with their km. It works out what is due: report its answer and do not recalculate it. It fetches no rides itself: you bring the distances from the user's own ride source, whichever they use (such as Strava's MCP server, a bike computer's app or a file), or from the user.
 
 This is the short version. Before the first task of a kind, call get_guide with its topic:
 - services: logging work, workshop visits, top-ups, jobs never logged.
@@ -30,12 +30,13 @@ This is the short version. Before the first task of a kind, call get_guide with 
 
 Readings:
 - Odometer: the bike's total distance, in km. Convert from metres if needed. For a past date, use the odometer as it was that day.
-- Get them yourself before list_due or list_parts. Ask the user only if you have no ride source.
+- Get today's yourself and save them with save_odometers before list_due or list_parts, which then use them. For a part used on two bikes, save both. Ask the user only if you have no ride source.
+- An answer with as_of or last_known_km rests on an older reading: give its date.
 - Hours: the moving time of rides on that bike since the date list_due gives. Never estimate it.
 
 What is due:
-- Call list_due with every odometer you know. If a job comes back as needs_reading, get what "missing" asks for and call it again.
-- First look at the rides since each chain was last waxed. If one may have been wet or muddy and list_rides does not have it, ask the user once whether the chain got wet, and save the answer with log_ride. If you cannot ask, say so and save nothing.
+- Call list_due. If a job comes back as needs_reading, get what "missing" asks for and call it again.
+- First look at the rides since each chain was last waxed. If one may have been wet or muddy and list_rides does not say so or has it as wet_unknown, ask the user once whether the chain got wet, and save the answer with log_ride. If you cannot ask, say so and save nothing.
 - Lead with what is due, then soon, then open advice. If a part is due, say whether a spare is ready. If a waxing job shows wet km, say to dry the chain and wax it again soon.
 
 Logging:
@@ -78,6 +79,9 @@ type Store interface {
 	Rides(ctx context.Context, bike string, since *time.Time) ([]maintenance.Ride, error)
 	SaveWax(ctx context.Context, c store.WaxChange) (maintenance.Wax, error)
 	Waxes(ctx context.Context) ([]maintenance.Wax, error)
+	SaveOdometers(ctx context.Context, changes []store.OdometerChange) error
+	Odometers(ctx context.Context, bike string, since *time.Time) ([]maintenance.Logged, error)
+	ImportRides(ctx context.Context, rides []maintenance.Ride) (added, updated int, err error)
 	UndoLast(ctx context.Context) (undone store.Change, previous *store.Change, err error)
 	Ping(ctx context.Context) error
 }
@@ -169,7 +173,7 @@ type hoursIn struct {
 }
 
 type listDueIn struct {
-	Odometers []odometerIn `json:"odometers,omitempty" jsonschema:"current total km of each bike"`
+	Odometers []odometerIn `json:"odometers,omitempty" jsonschema:"current total km of a bike, if it is not saved with save_odometers"`
 	Hours     []hoursIn    `json:"hours,omitempty" jsonschema:"riding hours, for jobs counted in hours"`
 }
 
@@ -179,6 +183,7 @@ type dueOut struct {
 	Part     string   `json:"part,omitempty" jsonschema:"the part, or the pot of wax"`
 	Status   string   `json:"status" jsonschema:"due, soon, needs_reading, never_logged or ok"`
 	Usage    []string `json:"usage,omitempty"`
+	AsOf     string   `json:"as_of,omitempty" jsonschema:"the km are from this day, not from today"`
 	LastDone string   `json:"last_done,omitempty" jsonschema:"for a job never logged, where it counts from"`
 	Missing  []string `json:"missing,omitempty"`
 	Notes    string   `json:"notes,omitempty"`
@@ -240,7 +245,11 @@ func (t *tools) listDue(ctx context.Context, _ *mcp.CallToolRequest, in listDueI
 	}
 
 	// A misspelt name must fail loudly, or a due job would go unnoticed.
-	odometers, err := readOdometers(in.Odometers, bikes)
+	given, err := readOdometers(in.Odometers, bikes)
+	if err != nil {
+		return nil, out, err
+	}
+	known, err := t.known(ctx, given, bikes, parts, today)
 	if err != nil {
 		return nil, out, err
 	}
@@ -260,10 +269,10 @@ func (t *tools) listDue(ctx context.Context, _ *mcp.CallToolRequest, in listDueI
 			continue
 		}
 		if j.PartType != "" {
-			out.Jobs = append(out.Jobs, partJobDue(j, parts, partRecords, rides, odometers, today))
+			out.Jobs = append(out.Jobs, partJobDue(j, parts, partRecords, rides, known, today))
 			continue
 		}
-		reading := maintenance.Reading{OdometerKm: odometers.Get(j.Bike)}
+		reading := maintenance.Reading{OdometerKm: known.all.Get(j.Bike)}
 		if h, ok := hours[key(j.Bike, j.Name)]; ok {
 			reading.Hours = &h
 		}
@@ -282,11 +291,16 @@ func (t *tools) listDue(ctx context.Context, _ *mcp.CallToolRequest, in listDueI
 		} else if j.StartOn != nil {
 			d.LastDone = "never, counted from " + dateString(j.StartOn)
 		}
-		r := maintenance.Evaluate(j, rec.Last, reading, today)
+		var old []maintenance.Logged
+		if j.EveryKm > 0 {
+			old = known.oldOf(j.Bike)
+			d.AsOf = asOf(old)
+		}
+		r := maintenance.Evaluate(j, rec.Last, reading, today).WithOld(old, today)
 		d.Status, d.Usage, d.Missing = string(r.Status), r.Usage, r.Missing
 		out.Jobs = append(out.Jobs, d)
 	}
-	out.Jobs = append(out.Jobs, replacementsDue(parts, retired, odometers, today)...)
+	out.Jobs = append(out.Jobs, replacementsDue(parts, retired, known, today)...)
 	out.Jobs = append(out.Jobs, waxChangesDue(waxes)...)
 	for _, v := range advice {
 		out.Advice = append(out.Advice, adviceOut{v.ID, v.Bike, v.DoneOn.Format(maintenance.DateLayout), v.Advice})
@@ -433,7 +447,7 @@ func (t *tools) register(s *mcp.Server) {
 	change := &mcp.ToolAnnotations{OpenWorldHint: &no}
 
 	addTool(s, &mcp.Tool{Name: "list_due", Annotations: read,
-		Description: "Work out which maintenance jobs are due, given current odometers. Most urgent first. Also says which spare parts are ready and what advice is still open. Readings are used for this answer only and are not stored."}, t.listDue)
+		Description: "Work out which maintenance jobs are due, from the saved odometers. Most urgent first. Also says which spare parts are ready and what advice is still open."}, t.listDue)
 	addTool(s, &mcp.Tool{Name: "get_guide", Annotations: read,
 		Description: "Read how to handle one topic: services, parts, wet_rides or wax. Call it before the first task of that kind, and before giving advice on it."}, getGuide)
 	addTool(s, &mcp.Tool{Name: "list_jobs", Annotations: read,
@@ -474,10 +488,16 @@ func (t *tools) register(s *mcp.Server) {
 		Description: "Delete a part entered by mistake, with its history and the services logged on it. To stop using a part, retire it instead."}, t.deletePart)
 	addTool(s, &mcp.Tool{Name: "share_parts", Annotations: edit,
 		Description: "Say that types of part on one bike are also used on another, such as an indoor trainer or a second bike with the same pedals, so they count the km of both. New parts of those types are shared too. Set stop to end it."}, t.shareParts)
+	addTool(s, &mcp.Tool{Name: "save_odometers", Annotations: edit,
+		Description: "Save the total km of one or more bikes, from any source, today or on past days. One reading is kept per bike and day; saving that day again corrects it. list_due and list_parts use the latest."}, t.saveOdometers)
+	addTool(s, &mcp.Tool{Name: "list_odometers", Annotations: read,
+		Description: "List the saved odometers, oldest first, such as to work out the km of a month."}, t.listOdometers)
+	addTool(s, &mcp.Tool{Name: "import_rides", Annotations: edit,
+		Description: "Add rides from any ride log to the bike's diary, when the user asks for it. A ride that is already there is updated and keeps the user's notes. It does not change odometers."}, t.importRides)
 	addTool(s, &mcp.Tool{Name: "log_ride", Annotations: edit,
 		Description: "Save whether a ride was wet or muddy, with its weather and the user's note. Wet km count extra for jobs with a wet_factor; real km stay as they are. Logging the same ride again corrects it."}, t.logRide)
 	addTool(s, &mcp.Tool{Name: "list_rides", Annotations: read,
-		Description: "List the rides whose conditions were saved, wet or not, newest first. It is not a list of all rides."}, t.listRides)
+		Description: "List the logged rides, newest first, with what is known of their conditions. Rides that nobody logged are not in it."}, t.listRides)
 	addTool(s, &mcp.Tool{Name: "save_wax", Annotations: change,
 		Description: "Record fresh wax in a pot, or change a filling: its product, additives such as chips, and when to change it."}, t.saveWax)
 	addTool(s, &mcp.Tool{Name: "list_waxes", Annotations: read,

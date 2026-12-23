@@ -66,7 +66,7 @@ func (t *tools) partRecords(ctx context.Context) (map[partJob]partRecord, error)
 	return out, err
 }
 
-func partJobDue(j maintenance.Job, parts []maintenance.Part, records map[partJob]partRecord, rides []maintenance.Ride, odometers maintenance.Odometers, today time.Time) dueOut {
+func partJobDue(j maintenance.Job, parts []maintenance.Part, records map[partJob]partRecord, rides []maintenance.Ride, known knownOdometers, today time.Time) dueOut {
 	d := dueOut{Bike: j.Bike, Job: j.Name, Notes: j.Notes}
 	i := slices.IndexFunc(parts, func(p maintenance.Part) bool {
 		u, fitted := p.Fitted()
@@ -82,7 +82,12 @@ func partJobDue(j maintenance.Job, parts []maintenance.Part, records map[partJob
 	if rec.last != nil {
 		d.LastDone = rec.last.DoneOn.Format(maintenance.DateLayout)
 	}
-	r := maintenance.EvaluatePart(j, parts[i], rec.last, rec.topUp, rides, odometers, today)
+	var old []maintenance.Logged
+	if j.EveryKm > 0 {
+		old = known.oldOf(bikesNow(parts[i])...)
+	}
+	r := maintenance.EvaluatePart(j, parts[i], rec.last, rec.topUp, rides, known.all, today).WithOld(old, today)
+	d.AsOf = asOf(old)
 	d.Status, d.Usage, d.Missing = string(r.Status), r.Usage, r.Missing
 	for _, p := range parts {
 		_, fitted := p.Fitted()
@@ -95,7 +100,7 @@ func partJobDue(j maintenance.Job, parts []maintenance.Part, records map[partJob
 }
 
 // replacementsDue lists fitted parts that have a replacement distance.
-func replacementsDue(parts []maintenance.Part, retired map[string]bool, odometers maintenance.Odometers, today time.Time) []dueOut {
+func replacementsDue(parts []maintenance.Part, retired map[string]bool, known knownOdometers, today time.Time) []dueOut {
 	var out []dueOut
 	for _, p := range parts {
 		u, fitted := p.Fitted()
@@ -103,8 +108,9 @@ func replacementsDue(parts []maintenance.Part, retired map[string]bool, odometer
 			continue
 		}
 		job := maintenance.Job{Bike: u.Bike, Name: "Replace " + strings.ToLower(p.Type), EveryKm: p.ReplaceKm}
-		r := maintenance.EvaluatePart(job, p, nil, nil, nil, odometers, today)
-		out = append(out, dueOut{Bike: u.Bike, Job: job.Name, Part: p.Label(), Status: string(r.Status), Usage: r.Usage, Missing: r.Missing, Notes: p.Notes})
+		old := known.oldOf(bikesNow(p)...)
+		r := maintenance.EvaluatePart(job, p, nil, nil, nil, known.all, today).WithOld(old, today)
+		out = append(out, dueOut{Bike: u.Bike, Job: job.Name, Part: p.Label(), Status: string(r.Status), Usage: r.Usage, AsOf: asOf(old), Missing: r.Missing, Notes: p.Notes})
 	}
 	return out
 }
@@ -137,9 +143,9 @@ type partOut struct {
 	Brand          string           `json:"brand,omitempty"`
 	Model          string           `json:"model,omitempty"`
 	Where          string           `json:"where" jsonschema:"the bike it is on, shelf or retired"`
-	TotalKm        *float64         `json:"total_km,omitempty" jsonschema:"missing if the odometer of a bike it is used on was not given"`
+	TotalKm        *float64         `json:"total_km,omitempty" jsonschema:"missing if a bike it is used on has no odometer of today"`
 	Missing        []string         `json:"missing,omitempty" jsonschema:"what total_km still needs"`
-	LastKnownKm    *float64         `json:"last_known_km,omitempty" jsonschema:"only when total_km is missing: its km by the last odometers logged, without the rides since"`
+	LastKnownKm    *float64         `json:"last_known_km,omitempty" jsonschema:"only when total_km is missing: its km by the last odometers known, without the rides since"`
 	LastKnownFrom  []string         `json:"last_known_from,omitempty" jsonschema:"the odometers and dates behind last_known_km"`
 	ReplaceAfterKm float64          `json:"replace_after_km,omitempty"`
 	WeightKg       float64          `json:"weight_kg,omitempty"`
@@ -187,7 +193,7 @@ func dateString(t *time.Time) string {
 
 type listPartsIn struct {
 	Bike           string       `json:"bike,omitempty" jsonschema:"only parts that are or were on this bike"`
-	Odometers      []odometerIn `json:"odometers,omitempty" jsonschema:"current total km of each bike, to work out the km of fitted parts; get them from the user's ride source first, such as Strava's connector"`
+	Odometers      []odometerIn `json:"odometers,omitempty" jsonschema:"current total km of a bike, if it is not saved with save_odometers"`
 	IncludeRetired bool         `json:"include_retired,omitempty" jsonschema:"also list retired parts"`
 }
 
@@ -226,7 +232,7 @@ func (t *tools) listParts(ctx context.Context, _ *mcp.CallToolRequest, in listPa
 	if err != nil {
 		return nil, out, err
 	}
-	odometers, err := readOdometers(in.Odometers, bikes)
+	given, err := readOdometers(in.Odometers, bikes)
 	if err != nil {
 		return nil, out, err
 	}
@@ -243,10 +249,11 @@ func (t *tools) listParts(ctx context.Context, _ *mcp.CallToolRequest, in listPa
 	if err != nil {
 		return nil, out, err
 	}
-	visits, err := t.store.History(ctx, store.VisitFilter{})
+	known, err := t.known(ctx, given, bikes, parts, t.now())
 	if err != nil {
 		return nil, out, err
 	}
+	odometers := known.current
 	var listed []maintenance.Part
 	var unread []string
 	for _, p := range parts {
@@ -265,7 +272,7 @@ func (t *tools) listParts(ctx context.Context, _ *mcp.CallToolRequest, in listPa
 					unread = append(unread, u.Bike)
 				}
 			}
-			o.LastKnownKm, o.LastKnownFrom = lastKnown(p, odometers, visits, parts)
+			o.LastKnownKm, o.LastKnownFrom = lastKnown(p, known)
 		}
 		out.Parts = append(out.Parts, o)
 		listed = append(listed, p)
@@ -273,7 +280,7 @@ func (t *tools) listParts(ctx context.Context, _ *mcp.CallToolRequest, in listPa
 	if len(unread) > 0 {
 		slices.Sort(unread)
 		out.NextStep = "For the missing km, get the current odometer of " + strings.Join(unread, ", ") +
-			" from the user's ride source, such as Strava's official connector, and call list_parts again. If you have no such source, give last_known_km with its dates, say that it leaves out the rides since, and offer to work it out from today's odometer."
+			" from the user's ride source, save it with save_odometers and call list_parts again. If you have no such source, give last_known_km with its dates, say that it leaves out the rides since, and offer to work it out from today's odometer."
 	}
 	for _, o := range maintenance.Overlaps(listed) {
 		if in.Bike == "" || key(o.Bike) == key(in.Bike) {
@@ -283,34 +290,25 @@ func (t *tools) listParts(ctx context.Context, _ *mcp.CallToolRequest, in listPa
 	return nil, out, nil
 }
 
-// lastKnown works out a part's km with the last logged odometer of each bike
-// whose current one was not given.
-func lastKnown(p maintenance.Part, given maintenance.Odometers, visits []maintenance.Visit, parts []maintenance.Part) (*float64, []string) {
-	odometers := maintenance.Odometers{}
-	var from []string
-	for _, u := range p.Uses {
-		if u.DistanceKm != nil {
-			continue
-		}
-		if now := given.Get(u.Bike); now != nil {
-			odometers.Set(u.Bike, *now)
-			from = append(from, fmt.Sprintf("%s at %.1f km, as given now", u.Bike, *now))
-			continue
-		}
-		last := maintenance.LastLogged(u.Bike, visits, parts)
-		if last == nil {
-			return nil, nil
-		}
-		day := "an unknown date"
-		if last.On != nil {
-			day = dateString(last.On)
-		}
-		odometers.Set(u.Bike, last.Km)
-		from = append(from, fmt.Sprintf("%s at %.1f km on %s", u.Bike, last.Km, day))
-	}
-	km, err := p.Km(odometers)
+// lastKnown works out a part's km with the last odometer known of each bike that
+// has none of today.
+func lastKnown(p maintenance.Part, k knownOdometers) (*float64, []string) {
+	km, err := p.Km(k.all)
 	if err != nil {
 		return nil, nil
+	}
+	var from []string
+	for _, bike := range bikesNow(p) {
+		if now := k.current.Get(bike); now != nil {
+			from = append(from, fmt.Sprintf("%s at %.1f km today", bike, *now))
+		}
+		for _, l := range k.oldOf(bike) {
+			day := "an unknown date"
+			if l.On != nil {
+				day = dateString(l.On)
+			}
+			from = append(from, fmt.Sprintf("%s at %.1f km on %s", bike, l.Km, day))
+		}
 	}
 	return round(km), from
 }
