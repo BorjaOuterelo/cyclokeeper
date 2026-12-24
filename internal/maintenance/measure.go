@@ -45,6 +45,21 @@ type Measured struct {
 // About says if the name of the measurement has all the words of a subject.
 func (m Measured) About(subject string) bool { return hasWords(m.What, subject) }
 
+// WornType is the type of part whose wear a measurement gives, going by its name,
+// such as "chain wear" or "rear pad thickness". It is empty if the name doesn't
+// say, and for what is set on a bike and outlasts a part, such as a pressure.
+func WornType(what string) string {
+	words := strings.Fields(strings.ToLower(what))
+	if len(words) < 2 || !slices.Contains([]string{"wear", "stretch", "elongation", "thickness"}, words[len(words)-1]) {
+		return ""
+	}
+	types, err := PartTypesLike(strings.Join(words[:len(words)-1], " "))
+	if err != nil || len(types) != 1 {
+		return ""
+	}
+	return types[0]
+}
+
 // Latest finds the measurement that the limit of a job goes by: the last one on
 // the part that the job follows or, without a part, on the bike. If there are
 // several of that day, such as in several places of a chain, the worst counts.

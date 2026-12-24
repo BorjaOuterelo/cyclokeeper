@@ -105,6 +105,17 @@ func (p Part) Fitted() (Use, bool) {
 	return Use{}, false
 }
 
+// WasOn finds the stretch of a part on a bike that a day falls in. An unknown
+// date doesn't rule a stretch out.
+func (p Part) WasOn(bike string, day time.Time) (Use, bool) {
+	for _, u := range slices.Backward(p.Uses) {
+		if u.Bike == bike && (u.FittedOn == nil || !day.Before(*u.FittedOn)) && (u.RemovedOn == nil || !day.After(*u.RemovedOn)) {
+			return u, true
+		}
+	}
+	return Use{}, false
+}
+
 // FinishedKm is the distance of every finished use.
 func (p Part) FinishedKm() float64 {
 	var km float64

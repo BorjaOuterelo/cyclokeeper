@@ -75,7 +75,9 @@ func (s *Store) UpdateVisit(ctx context.Context, id int64, c VisitChange) (out m
 		}
 		onPart := slices.ContainsFunc(v.Work, func(w maintenance.Work) bool { return w.PartID != nil })
 		if c.OdometerKm != nil && c.Work == nil && onPart {
-			return errors.New("the km of the part depend on the odometer, so give the work again too")
+			if err := shiftPartKm(ctx, tx, v, *c.OdometerKm); err != nil {
+				return err
+			}
 		}
 		if slices.Contains(c.Clear, "odometer_km") && c.Work == nil {
 			if err := odometerNotNeeded(ctx, tx, v); err != nil {
@@ -148,6 +150,39 @@ func (s *Store) UpdateVisit(ctx context.Context, id int64, c VisitChange) (out m
 	return out, err
 }
 
+// shiftPartKm corrects the km of the parts that a visit worked on by as much as
+// its odometer changes. A part that was off the bike keeps the km it was given.
+func shiftPartKm(ctx context.Context, tx *sql.Tx, v maintenance.Visit, odometer float64) error {
+	var done []int64
+	for _, w := range v.Work {
+		if w.PartID == nil || slices.Contains(done, *w.PartID) {
+			continue
+		}
+		done = append(done, *w.PartID)
+		p, err := onePart(ctx, tx, *w.PartID)
+		if err != nil {
+			return err
+		}
+		u, was := p.WasOn(v.Bike, v.DoneOn)
+		if !was {
+			continue
+		}
+		if v.OdometerKm == nil {
+			return fmt.Errorf("the km of %s were given without an odometer, so give the work again too", p.Label())
+		}
+		if u.FittedKm != nil {
+			if _, ok := maintenance.Distance(*u.FittedKm, odometer); !ok {
+				return fmt.Errorf("%s went on at %.1f km, so it cannot have been worked on at %.1f km; check both", p.Label(), *u.FittedKm, odometer)
+			}
+		}
+		if _, err := tx.ExecContext(ctx, "UPDATE work SET part_km = max(0, part_km + ?) WHERE visit_id = ? AND part_id = ?",
+			odometer-*v.OdometerKm, v.ID, p.ID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // saveAdvice keeps the to-do of a visit in step with its advice.
 func saveAdvice(ctx context.Context, tx *sql.Tx, v maintenance.Visit, open bool) error {
 	advice := strings.TrimSpace(v.Advice)
@@ -200,9 +235,6 @@ func saveWork(ctx context.Context, tx *sql.Tx, v maintenance.Visit, others maint
 				return err
 			}
 			jobID = job.ID
-			if w.TopUp && job.TopUpKm == 0 {
-				return fmt.Errorf("%q has no top_up_km; save on the job how many km a top-up is good for first", job.Name)
-			}
 		}
 		switch {
 		case job.PartType != "" || w.PartID != nil:

@@ -19,7 +19,7 @@ type measureIn struct {
 }
 
 type saveMeasurementsIn struct {
-	Bike         string      `json:"bike,omitempty" jsonschema:"bike name from list_jobs; only needed without part_id"`
+	Bike         string      `json:"bike,omitempty" jsonschema:"the bike's name in the log; only needed without part_id"`
 	PartID       int64       `json:"part_id,omitempty" jsonschema:"the part that was measured, from list_parts"`
 	PartType     string      `json:"part_type,omitempty" jsonschema:"instead of part_id, for the part of this type now on the bike, such as Chain"`
 	Date         string      `json:"date,omitempty" jsonschema:"YYYY-MM-DD; today if omitted"`

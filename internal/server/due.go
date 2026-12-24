@@ -17,7 +17,7 @@ import (
 )
 
 type plannedIn struct {
-	Bike  string   `json:"bike" jsonschema:"bike name from list_jobs"`
+	Bike  string   `json:"bike" jsonschema:"the bike's name in the log"`
 	Km    float64  `json:"km" jsonschema:"km of the planned rides together, not the odometer"`
 	Hours *float64 `json:"hours,omitempty" jsonschema:"riding hours of the planned rides together"`
 }

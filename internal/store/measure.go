@@ -141,15 +141,23 @@ func saveMeasured(ctx context.Context, tx *sql.Tx, bikeID any, partID *int64, on
 	return found[0], nil
 }
 
-// measuredPart finds the part that a measurement is about, if a job with a limit
-// on it follows one that was on the bike by then.
+// measuredPart finds the part that a measurement is about, if it was on the bike
+// by then: the one that a job with a limit on it follows, or the one whose wear
+// its name says it is.
 func measuredPart(ctx context.Context, tx *sql.Tx, bike, what string, on time.Time) (*int64, error) {
 	jobs, err := collect(ctx, tx, scanJob, selectJobs+"WHERE b.name = ? AND j.measure = ? AND j.part_type <> ''", bike, what)
 	if err != nil {
 		return nil, err
 	}
+	var kinds []string
 	for _, j := range jobs {
-		p, err := fittedPart(ctx, tx, bike, maintenance.Slot{Type: j.PartType})
+		kinds = append(kinds, j.PartType)
+	}
+	if worn := maintenance.WornType(what); worn != "" {
+		kinds = append(kinds, worn)
+	}
+	for _, kind := range kinds {
+		p, err := fittedPart(ctx, tx, bike, maintenance.Slot{Type: kind})
 		if err != nil {
 			return nil, err
 		}

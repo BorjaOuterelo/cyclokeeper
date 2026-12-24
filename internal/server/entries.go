@@ -17,7 +17,7 @@ type saveEntryIn struct {
 	Kind       *entryKind   `json:"kind,omitempty" jsonschema:"a crash also opens to-dos to check the bike and the helmet; note if omitted"`
 	What       *string      `json:"what,omitempty" jsonschema:"what happened, in the user's words; required for a new one"`
 	Date       string       `json:"date,omitempty" jsonschema:"day it happened, YYYY-MM-DD; required for a new one"`
-	Bike       *string      `json:"bike,omitempty" jsonschema:"bike name from list_jobs; omit for something like a helmet"`
+	Bike       *string      `json:"bike,omitempty" jsonschema:"the bike's name in the log; omit for something like a helmet"`
 	PartID     *int64       `json:"part_id,omitempty" jsonschema:"the part it is about, from list_parts"`
 	OdometerKm *float64     `json:"odometer_km,omitempty" jsonschema:"total km on the bike that day, if known"`
 	Cost       *float64     `json:"cost,omitempty" jsonschema:"what it cost; not the price of a part or bike, which has its own field"`

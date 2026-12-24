@@ -109,7 +109,7 @@ Wax from a bottle in the middle of a trip helps, but it isn't a full waxing. Say
 
 > A quick wax on the go is good for 100 km.
 
-A top-up then postpones the job by that much, never by more than one extra interval, and doesn't restart it. And when a chain is due, Cyclokeeper says whether the one on the shelf is waxed and ready.
+Until you say so, a top-up is noted but postpones nothing. After that it postpones the job by that much, never by more than one extra interval, and doesn't restart it. And when a chain is due, Cyclokeeper says whether the one on the shelf is waxed and ready.
 
 ### Before a trip
 
