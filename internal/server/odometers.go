@@ -45,7 +45,7 @@ type saveOdometersOut struct {
 	Odometers  []readingOut `json:"odometers" jsonschema:"the latest saved reading of each bike"`
 	Due        []dueOut     `json:"due" jsonschema:"every job that is not fine with these readings, most urgent first, so there is no need for list_due"`
 	Fine       int          `json:"fine" jsonschema:"how many other jobs are fine"`
-	Advice     []adviceOut  `json:"advice,omitempty" jsonschema:"advice from past services, still open"`
+	Todos      []todoOut    `json:"todos,omitempty" jsonschema:"what is still to be done or bought, most urgent first"`
 	Warranties []string     `json:"warranties_ending,omitempty" jsonschema:"warranties that end within a month; tell the user, in case there is something to claim"`
 	Warnings   []string     `json:"warnings,omitempty" jsonschema:"odometers in the log that contradict each other; tell the user and offer to correct the wrong one"`
 	askOut
@@ -86,7 +86,7 @@ func (t *tools) saveOdometers(ctx context.Context, _ *mcp.CallToolRequest, in sa
 		return nil, saveOdometersOut{}, err
 	}
 	due := l.answer(nil)
-	out := saveOdometersOut{Odometers: toReadingsOut(latest), Due: []dueOut{}, Advice: due.Advice, Warranties: due.Warranties, askOut: due.askOut}
+	out := saveOdometersOut{Odometers: toReadingsOut(latest), Due: []dueOut{}, Todos: due.Todos, Warranties: due.Warranties, askOut: due.askOut}
 	for _, d := range due.Jobs {
 		if d.Status == string(maintenance.OK) {
 			out.Fine++

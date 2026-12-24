@@ -7,6 +7,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/BorjaOuterelo/cyclokeeper/internal/maintenance"
+	"github.com/BorjaOuterelo/cyclokeeper/internal/store"
 )
 
 type weather struct {
@@ -16,15 +17,17 @@ type weather struct {
 	WindMs       *float64 `json:"wind_ms,omitempty" jsonschema:"metres per second"`
 }
 
-type logRideIn struct {
-	Bike    string  `json:"bike" jsonschema:"bike name from list_jobs"`
-	Date    string  `json:"date" jsonschema:"day of the ride, YYYY-MM-DD"`
-	Km      float64 `json:"km" jsonschema:"distance of this ride, in km"`
-	Wet     bool    `json:"wet" jsonschema:"whether the chain got wet or muddy, as the user says; false for a light spray"`
-	Note    string  `json:"note,omitempty" jsonschema:"what the user said about the conditions, in their own words"`
-	RideID  string  `json:"ride_id,omitempty" jsonschema:"the ride's id in the ride source, so that it is saved once"`
-	Weather weather `json:"weather,omitzero" jsonschema:"what the ride source says"`
-	ID      int64   `json:"id,omitempty" jsonschema:"to correct a saved ride that has no ride_id: its id from list_rides"`
+type rideIn struct {
+	Bike    string   `json:"bike,omitempty" jsonschema:"bike name from list_jobs; required for a new ride, like date and km"`
+	Date    string   `json:"date,omitempty" jsonschema:"day of the ride, YYYY-MM-DD"`
+	Km      *float64 `json:"km,omitempty" jsonschema:"distance of this ride, in km"`
+	Hours   float64  `json:"hours,omitempty" jsonschema:"moving time, in hours"`
+	Title   string   `json:"title,omitempty"`
+	Wet     *bool    `json:"wet,omitempty" jsonschema:"only if the user said it: whether the chain got wet or muddy; false for a light spray"`
+	Note    string   `json:"note,omitempty" jsonschema:"what the user said about the conditions, in their own words"`
+	RideID  string   `json:"ride_id,omitempty" jsonschema:"the ride's id in the ride source, so that it is saved once"`
+	Weather weather  `json:"weather,omitzero" jsonschema:"what the ride source says"`
+	ID      int64    `json:"id,omitempty" jsonschema:"to add to or correct a saved ride: its id from ask_about or list_rides, with only the fields that are new"`
 }
 
 type rideOut struct {
@@ -46,56 +49,41 @@ func toRideOut(r maintenance.Ride) rideOut {
 		Wet: r.Wet, Unasked: !r.WetKnown, Note: r.Note, RideID: r.SourceID, Weather: weather(r.Weather)}
 }
 
-func (t *tools) logRide(ctx context.Context, _ *mcp.CallToolRequest, in logRideIn) (*mcp.CallToolResult, rideOut, error) {
-	on, err := t.dateOrToday(in.Date)
-	if err != nil {
-		return nil, rideOut{}, err
-	}
-	r, err := t.store.SaveRide(ctx, in.ID, maintenance.Ride{Bike: in.Bike, On: on, Km: in.Km, Wet: in.Wet,
-		Note: in.Note, SourceID: in.RideID, Weather: maintenance.Weather(in.Weather)})
-	if err != nil {
-		return nil, rideOut{}, err
-	}
-	return nil, toRideOut(r), nil
+type saveRidesIn struct {
+	Rides []rideIn `json:"rides" jsonschema:"up to 500 at a time"`
 }
 
-type importRideIn struct {
-	Bike   string  `json:"bike" jsonschema:"bike name from list_jobs"`
-	Date   string  `json:"date" jsonschema:"day of the ride, YYYY-MM-DD"`
-	Km     float64 `json:"km" jsonschema:"distance of this ride, in km"`
-	Hours  float64 `json:"hours,omitempty" jsonschema:"moving time, in hours"`
-	Title  string  `json:"title,omitempty"`
-	RideID string  `json:"ride_id,omitempty" jsonschema:"the ride's id in its source, so that it is saved once"`
+type saveRidesOut struct {
+	Added   int       `json:"added"`
+	Updated int       `json:"updated" jsonschema:"rides that were already there"`
+	Rides   []rideOut `json:"rides,omitempty" jsonschema:"as they are saved now, if there are only a few"`
 }
 
-type importRidesIn struct {
-	Rides []importRideIn `json:"rides" jsonschema:"up to 500 at a time"`
-}
-
-type importRidesOut struct {
-	Added   int `json:"added"`
-	Updated int `json:"updated" jsonschema:"rides that were already there"`
-}
-
-func (t *tools) importRides(ctx context.Context, _ *mcp.CallToolRequest, in importRidesIn) (*mcp.CallToolResult, importRidesOut, error) {
-	var out importRidesOut
+func (t *tools) saveRides(ctx context.Context, _ *mcp.CallToolRequest, in saveRidesIn) (*mcp.CallToolResult, saveRidesOut, error) {
+	var out saveRidesOut
 	if n := len(in.Rides); n == 0 || n > 500 {
 		return nil, out, fmt.Errorf("give 1 to 500 rides, not %d", n)
 	}
-	var rides []maintenance.Ride
-	for _, r := range in.Rides {
-		if r.Date == "" {
-			return nil, out, fmt.Errorf("a ride of %s has no date", r.Bike)
-		}
-		on, err := t.dateOrToday(r.Date)
+	var changes []store.RideChange
+	for i, r := range in.Rides {
+		on, err := t.optionalDate(r.Date)
 		if err != nil {
-			return nil, out, err
+			return nil, out, fmt.Errorf("ride %d of the list: %w", i+1, err)
 		}
-		rides = append(rides, maintenance.Ride{Bike: r.Bike, On: on, Km: r.Km, Hours: r.Hours, Title: r.Title, SourceID: r.RideID})
+		changes = append(changes, store.RideChange{ID: r.ID, Bike: r.Bike, On: on, Km: r.Km, Hours: r.Hours, Title: r.Title, Wet: r.Wet, Note: r.Note,
+			SourceID: r.RideID, Weather: maintenance.Weather(r.Weather)})
 	}
-	var err error
-	out.Added, out.Updated, err = t.store.ImportRides(ctx, rides)
-	return nil, out, err
+	rides, added, err := t.store.SaveRides(ctx, changes)
+	if err != nil {
+		return nil, out, err
+	}
+	out.Added, out.Updated = added, len(rides)-added
+	if len(rides) <= maxAsk {
+		for _, r := range rides {
+			out.Rides = append(out.Rides, toRideOut(r))
+		}
+	}
+	return nil, out, nil
 }
 
 type listRidesIn struct {

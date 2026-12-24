@@ -44,8 +44,9 @@ type Visit struct {
 	LabourCost *float64
 	PartsCost  *float64
 	Note       string
-	Advice     string // something to do later
-	AdviceDone bool
+	Advice     string  // something to do later
+	AdviceDone bool    // it is no open to-do any more
+	Closes     []int64 // the to-dos that this work settled, when saving
 	Work       []Work
 }
 

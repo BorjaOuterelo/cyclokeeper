@@ -29,7 +29,7 @@ func TestExpensesCountEachAmountOnce(t *testing.T) {
 		{ID: 7, Type: "Pedals", Price: p(50), Uses: use("")},                                     // when?
 		{ID: 8, Type: "Chain", Price: p(35), BoughtOn: d("2026-03-03"), ForBike: "Road"},         // on the shelf
 	}
-	got := Spending(Expenses(bikes, visits, parts))
+	got := Spending(Expenses(bikes, visits, parts, nil))
 	if len(got) != 3 {
 		t.Fatalf("years = %+v", got)
 	}
@@ -42,7 +42,7 @@ func TestExpensesCountEachAmountOnce(t *testing.T) {
 	if y := got[2]; y.Year != 0 || y.Parts != 50 {
 		t.Errorf("undated = %+v", y)
 	}
-	for _, e := range Expenses(bikes, visits, parts) {
+	for _, e := range Expenses(bikes, visits, parts, nil) {
 		if e.Bike != "Road" {
 			t.Errorf("whose? %+v", e)
 		}

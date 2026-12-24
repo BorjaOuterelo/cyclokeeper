@@ -9,7 +9,7 @@ import (
 func TestChainRotationWithWaxing(t *testing.T) {
 	srv, _ := start(t) // today is 2026-05-01
 	c := connect(t, srv.URL)
-	c.must("add_bike", obj{"name": "Road"}, nil)
+	c.must("save_bike", obj{"bike": "Road", "new": true}, nil)
 	c.must("save_job", obj{"bike": "Road", "job": "Wax chain", "every_km": 300, "part_type": "chain"}, nil)
 
 	wax := func(km float64) dueOut {
@@ -69,7 +69,7 @@ func TestChainRotationWithWaxing(t *testing.T) {
 func TestReplacementReminder(t *testing.T) {
 	srv, _ := start(t)
 	c := connect(t, srv.URL)
-	c.must("add_bike", obj{"name": "Road"}, nil)
+	c.must("save_bike", obj{"bike": "Road", "new": true}, nil)
 	var pads fitPartOut
 	c.must("fit_part", obj{"bike": "Road", "type": "Front Brake Pads", "odometer_km": 0, "date_unknown": true, "replace_after_km": 2000}, &pads)
 	status := func(args obj) dueOut {
@@ -88,7 +88,7 @@ func TestReplacementReminder(t *testing.T) {
 func TestPartHistoryAndMistakes(t *testing.T) {
 	srv, _ := start(t)
 	c := connect(t, srv.URL)
-	c.must("add_bike", obj{"name": "Road"}, nil)
+	c.must("save_bike", obj{"bike": "Road", "new": true}, nil)
 	var p partOut
 	c.must("add_past_part", obj{"bike": "Road", "type": "Rear tyre", "brand": "Acme", "distance_km": 1234.5, "fitted_on": "2025-05-01", "removed_on": "2026-04-15"}, &p)
 	if p.Where != "retired" || *p.TotalKm != 1234.5 || p.Type != "Rear Tire" {
@@ -124,8 +124,8 @@ func TestPartHistoryAndMistakes(t *testing.T) {
 func TestChainOnTrainer(t *testing.T) {
 	srv, _ := start(t) // today is 2026-05-01
 	c := connect(t, srv.URL)
-	c.must("add_bike", obj{"name": "Road"}, nil)
-	c.must("add_bike", obj{"name": "Turbo"}, nil)
+	c.must("save_bike", obj{"bike": "Road", "new": true}, nil)
+	c.must("save_bike", obj{"bike": "Turbo", "new": true}, nil)
 	c.must("save_job", obj{"bike": "Road", "job": "Wax chain", "every_km": 300, "part_type": "Chain"}, nil)
 	c.must("fit_part", obj{"bike": "Road", "type": "Chain", "odometer_km": 1000, "date": "2026-03-01"}, nil)
 	var jobs listJobsOut
@@ -164,7 +164,7 @@ func TestChainOnTrainer(t *testing.T) {
 func TestOnTheGoWax(t *testing.T) {
 	srv, _ := start(t)
 	c := connect(t, srv.URL)
-	c.must("add_bike", obj{"name": "Road"}, nil)
+	c.must("save_bike", obj{"bike": "Road", "new": true}, nil)
 	c.must("save_job", obj{"bike": "Road", "job": "Wax chain", "every_km": 300, "part_type": "Chain", "top_up_km": 100}, nil)
 	c.must("fit_part", obj{"bike": "Road", "type": "Chain", "odometer_km": 1000, "date": "2026-04-01"}, nil)
 	due := func(km float64) dueOut {
@@ -187,7 +187,7 @@ func TestOnTheGoWax(t *testing.T) {
 func TestImportSetsAndUndo(t *testing.T) {
 	srv, _ := start(t)
 	c := connect(t, srv.URL)
-	c.must("add_bike", obj{"name": "Road"}, nil)
+	c.must("save_bike", obj{"bike": "Road", "new": true}, nil)
 	list := []obj{
 		{"type": "Rear Wheel", "distance_km": 5000, "current": true, "set": "Summer"},
 		{"type": "Rear Tyre", "distance_km": 900, "current": true, "fitted_on": "2026-01-01", "set": "Summer"},
@@ -231,7 +231,7 @@ func TestImportSetsAndUndo(t *testing.T) {
 func TestImportThenMergeWaxes(t *testing.T) {
 	srv, _ := start(t)
 	c := connect(t, srv.URL)
-	c.must("add_bike", obj{"name": "Road"}, nil)
+	c.must("save_bike", obj{"bike": "Road", "new": true}, nil)
 	c.must("save_job", obj{"bike": "Road", "job": "Wax chain", "every_km": 300, "part_type": "Chain"}, nil)
 	var got listPartsOut
 	c.must("import_parts", obj{"bike": "Road", "odometer_km": 1000, "parts": []obj{
@@ -266,8 +266,8 @@ func TestImportThenMergeWaxes(t *testing.T) {
 func TestMissingPartKmSayWhereToGetThem(t *testing.T) {
 	srv, _ := start(t)
 	c := connect(t, srv.URL)
-	c.must("add_bike", obj{"name": "Road"}, nil)
-	c.must("add_bike", obj{"name": "Turbo"}, nil)
+	c.must("save_bike", obj{"bike": "Road", "new": true}, nil)
+	c.must("save_bike", obj{"bike": "Turbo", "new": true}, nil)
 	c.must("fit_part", obj{"bike": "Road", "type": "Rear Derailleur", "odometer_km": 1000, "date": "2026-03-01"}, nil)
 	c.must("fit_part", obj{"bike": "Road", "type": "Saddle", "odometer_km": 1000, "date": "2026-03-01"}, nil)
 	c.must("share_parts", obj{"bike": "Road", "with": "Turbo", "types": []string{"Rear Derailleur"}, "with_odometer_km": 500, "date": "2026-03-01"}, nil)
@@ -316,7 +316,7 @@ func TestMissingPartKmSayWhereToGetThem(t *testing.T) {
 func TestSpares(t *testing.T) {
 	srv, _ := start(t)
 	c := connect(t, srv.URL)
-	c.must("add_bike", obj{"name": "Road"}, nil)
+	c.must("save_bike", obj{"bike": "Road", "new": true}, nil)
 	c.must("save_job", obj{"bike": "Road", "job": "Wax chain", "every_km": 300, "part_type": "Chain"}, nil)
 	c.must("fit_part", obj{"bike": "Road", "type": "Chain", "odometer_km": 0, "date_unknown": true, "replace_after_km": 1000}, nil)
 	var added listPartsOut

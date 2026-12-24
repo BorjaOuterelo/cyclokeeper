@@ -15,7 +15,7 @@ const maxInstructions = 4096
 //go:embed guides/*.md
 var guides embed.FS
 
-var guideTopics = []string{"services", "parts", "wet_rides", "wax"}
+var guideTopics = []string{"services", "parts", "wet_rides", "wax", "diary"}
 
 type guideIn struct {
 	Topic guideTopic `json:"topic"`

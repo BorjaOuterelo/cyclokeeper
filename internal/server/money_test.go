@@ -9,15 +9,15 @@ import (
 func TestNumbersAreShownOnlyOnRequest(t *testing.T) {
 	srv, _ := start(t)
 	c := connect(t, srv.URL)
-	c.must("add_bike", obj{"name": "Road"}, nil)
+	c.must("save_bike", obj{"bike": "Road", "new": true}, nil)
 	var saved savedBikeOut
-	c.must("update_bike", obj{"bike": "Road", "serial": "WX-SECRET", "registry": "RG-SECRET", "warranty_until": "2028-01-01"}, &saved)
+	c.must("save_bike", obj{"bike": "Road", "serial": "WX-SECRET", "registry": "RG-SECRET", "warranty_until": "2028-01-01"}, &saved)
 	c.must("fit_part", obj{"bike": "Road", "type": "Battery", "odometer_km": 10, "serial": "BT-SECRET"}, nil)
 	var bike showBikeOut
 	c.must("show_bike", obj{"bike": "Road"}, &bike)
 	var parts listPartsOut
 	c.must("list_parts", obj{}, &parts)
-	for name, out := range map[string]any{"update_bike": saved, "show_bike": bike, "list_parts": parts} {
+	for name, out := range map[string]any{"save_bike": saved, "show_bike": bike, "list_parts": parts} {
 		b, err := json.Marshal(out)
 		if err != nil {
 			t.Fatal(err)
@@ -40,9 +40,9 @@ func TestNumbersAreShownOnlyOnRequest(t *testing.T) {
 func TestSpending(t *testing.T) {
 	srv, _ := start(t) // 2026-05-01
 	c := connect(t, srv.URL)
-	c.must("add_bike", obj{"name": "Road"}, nil)
-	c.must("add_bike", obj{"name": "Gravel"}, nil)
-	c.must("update_bike", obj{"bike": "Road", "bought_on": "2026-01-02", "price": 2000}, nil)
+	c.must("save_bike", obj{"bike": "Road", "new": true}, nil)
+	c.must("save_bike", obj{"bike": "Gravel", "new": true}, nil)
+	c.must("save_bike", obj{"bike": "Road", "bought_on": "2026-01-02", "price": 2000}, nil)
 	var visit logServiceOut
 	c.must("log_service", obj{"bike": "Road", "date": "2026-03-01", "labour_cost": 40, "parts_cost": 30, "work": []obj{{"title": "New chain"}}}, &visit)
 	var fitted fitPartOut
@@ -87,7 +87,7 @@ func TestSpending(t *testing.T) {
 func TestHoursAreRemembered(t *testing.T) {
 	srv, now := start(t) // 2026-05-01
 	c := connect(t, srv.URL)
-	c.must("add_bike", obj{"name": "MTB"}, nil)
+	c.must("save_bike", obj{"bike": "MTB", "new": true}, nil)
 	c.must("save_job", obj{"bike": "MTB", "job": "Fork service", "every_hours": 50, "start_date": "2026-03-01"}, nil)
 	save := func(reading obj) dueOut {
 		t.Helper()
@@ -112,7 +112,7 @@ func TestHoursAreRemembered(t *testing.T) {
 	}
 	// Saved rides can only say that it is at least that much.
 	c.must("log_service", obj{"bike": "MTB", "job": "Fork service", "date": "2026-05-05"}, nil)
-	c.must("import_rides", obj{"rides": []obj{{"bike": "MTB", "date": "2026-05-06", "km": 500, "hours": 51}}}, nil)
+	c.must("save_rides", obj{"rides": []obj{{"bike": "MTB", "date": "2026-05-06", "km": 500, "hours": 51}}}, nil)
 	var out listDueOut
 	c.must("list_due", obj{}, &out)
 	if out.Jobs[0].Status != "due" {

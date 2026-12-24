@@ -133,7 +133,7 @@ func (s *Store) RideHours(ctx context.Context) ([]maintenance.RideHours, error) 
 }
 
 // KnownOdometers lists every odometer in the log: the saved readings, and those
-// that came with a service, a part or the start of a job.
+// that came with a service, a part, the start of a job or a diary entry.
 func (s *Store) KnownOdometers(ctx context.Context) ([]maintenance.Logged, error) {
 	return knownOdometers(ctx, s.db)
 }
@@ -152,7 +152,11 @@ func knownOdometers(ctx context.Context, q querier) ([]maintenance.Logged, error
 		return nil, err
 	}
 	jobs, err := collect(ctx, q, scanJob, selectJobs)
-	return maintenance.Known(readings, visits, parts, jobs), err
+	if err != nil {
+		return nil, err
+	}
+	entries, err := collect(ctx, q, scanEntry, selectEntries)
+	return maintenance.Known(readings, visits, parts, jobs, entries), err
 }
 
 // inOdometerTx is inTx for a change that brings in an odometer. It refuses one

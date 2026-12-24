@@ -160,13 +160,28 @@ A service can hold several things, recurring or not, with costs, products, measu
 
 > The shop serviced the MTB fork and bled the rear brake: 60 labour, 25 parts. They said the bushings need replacing next time.
 
-Open advice comes back with every "what's due" until you say it's done.
+Advice becomes a to-do.
+
+### To-dos and the diary
+
+Some things are done or bought once and never come back. Give them a day or a distance, or neither:
+
+> Remind me to buy a helmet before December, and to look at the tyres of the road bike at 12,000 km.
+
+To-dos come back with every "what's due" until they are done. When you log work that sounds like one of them, the assistant asks whether that settles it.
+
+What is no service, part or ride goes in the diary too, with its cost and a pointer to the receipt or photo if you like:
+
+> I crashed with the road bike yesterday at 8,400 km, slid on ice.
+> I paid 90 for a bike fit. The receipt is in my bikes folder.
+
+A crash also opens to-dos to check the bike and the helmet. And when you sell a bike, or need a claim or a workshop, ask for a summary of it: what it is, its km and parts, and who did which work when. Prices and frame numbers stay out unless you ask for them.
 
 ### Money, receipts and warranties
 
 > What did I spend on the bikes this year?
 
-You get services and parts, each amount once. If the price of a new chain is already on the shop's bill, say so when you save it. Whole bikes and sales are shown apart, so that they don't hide what upkeep costs. Parts without a price are counted out loud, so you know when the total is too low.
+You get services, parts and what else you noted, such as a helmet, each amount once. If the price of a new chain is already on the shop's bill, say so when you save it. Whole bikes and sales are shown apart, so that they don't hide what upkeep costs. Parts without a price are counted out loud, so you know when the total is too low.
 
 > The road bike's frame number is WX1234, and its warranty ends on 1 March 2028.
 
@@ -201,7 +216,7 @@ In an assistant that can run scheduled tasks with your connectors, schedule this
 | Tool | What it does |
 |---|---|
 | `list_due` | Works out what is due from the latest odometers, today or on a later day |
-| `get_guide` | Gives the assistant the details on one topic: services, parts, wet rides or wax |
+| `get_guide` | Gives the assistant the details on one topic: services, parts, wet rides, wax or the diary |
 | `list_jobs` | Lists bikes, jobs and intervals |
 | `log_service` | Records work done, from a quick top-up to a workshop visit, and says when it is next |
 | `get_history` | Finds past services, one-off work and part changes: when it was last done, and how long it usually lasts |
@@ -209,15 +224,13 @@ In an assistant that can run scheduled tasks with your connectors, schedule this
 | `show_spending` | Adds up what the bikes cost per year |
 | `save_job` | Creates, changes, renames or pauses a job, or removes one made by mistake |
 | `delete_service` | Removes a service logged by mistake |
-| `add_bike` | Adds a bike |
 | `show_bike` | Shows one bike: what it is like, its parts, what is due, km and costs per year, and its diary |
-| `update_bike` | Saves a bike's details, renames it or retires it |
+| `save_bike` | Adds a bike, saves its details, renames it or retires it |
 | `list_parts` | Lists parts with their km and days, the services done on them and how long each lasted, all of them or one type. Without an odometer of today, it gives the km by the last one known |
 | `fit_part` | Puts a part on, taking off the one it replaces |
 | `fit_set` | Swaps a whole set, such as winter wheels, or puts one together |
 | `remove_part` | Takes a part off |
-| `import_parts` | Brings in a whole parts list, or a new spare for the shelf |
-| `add_past_part` | Records a part's earlier use |
+| `import_parts` | Brings in a whole parts list, a new spare for the shelf, or a part's earlier use |
 | `update_part` | Changes a part's details, set or replacement reminder |
 | `correct_use` | Corrects the dates or km of a part on a bike |
 | `merge_parts` | Joins entries that are really one part |
@@ -225,11 +238,12 @@ In an assistant that can run scheduled tasks with your connectors, schedule this
 | `share_parts` | Shares parts between two bikes, or a bike and a trainer |
 | `save_odometers` | Saves the total km of your bikes, today or on past days, and says what is due |
 | `list_odometers` | Lists those readings and the km of each month |
-| `import_rides` | Adds rides from any ride log |
-| `log_ride` | Saves whether a ride was wet or muddy, with its weather and your note |
-| `list_rides` | Lists the logged rides |
+| `save_rides` | Saves whether rides were wet or muddy, with their weather and your note, and adds rides from any ride log |
+| `list_rides` | Lists the saved rides |
 | `save_wax` | Records fresh wax in a pot, its additives and when to change it |
 | `list_waxes` | Lists the wax in each pot, how used it is and how far its waxings lasted |
+| `save_todo` | Saves something to do or buy once, and marks it as done |
+| `save_entry` | Notes a crash, race, trip, purchase, bike fit or anything else in the diary |
 | `undo_last` | Takes back the latest change |
 
 ### Skill

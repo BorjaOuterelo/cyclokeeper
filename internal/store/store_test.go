@@ -139,14 +139,14 @@ func TestWorkshopVisit(t *testing.T) {
 	if *v.Cost != 25 || len(v.Work) != 2 || v.Work[0].Measurements[0].Value != 0.3 || v.Work[1].Title != "True rear wheel" {
 		t.Errorf("visit = %+v", v)
 	}
-	if h, _ := s.History(ctx, VisitFilter{OpenAdvice: true}); len(h) != 1 {
-		t.Errorf("open advice = %+v", h)
+	if got := openTodos(t, s); len(got) != 1 {
+		t.Errorf("open advice = %+v", got)
 	}
 	v, err := s.UpdateVisit(ctx, v.ID, VisitChange{PartsCost: p(15.0), OdometerKm: p(510.0), AdviceDone: p(true)})
 	if err != nil || *v.Cost != 35 || *v.OdometerKm != 510 || v.DoneBy != "Corner Shop" || len(v.Work) != 2 {
 		t.Errorf("updated = %+v, %v", v, err)
 	}
-	if h, _ := s.History(ctx, VisitFilter{OpenAdvice: true}); len(h) != 0 {
+	if len(openTodos(t, s)) != 0 {
 		t.Error("the advice was followed")
 	}
 	if v, err = s.UpdateVisit(ctx, v.ID, VisitChange{Work: []maintenance.Work{wax}}); err != nil || len(v.Work) != 1 {

@@ -97,15 +97,17 @@ type logServiceIn struct {
 	LabourCost     *float64     `json:"labour_cost,omitempty" jsonschema:"if the bill splits it"`
 	PartsCost      *float64     `json:"parts_cost,omitempty" jsonschema:"if the bill splits it"`
 	Note           string       `json:"note,omitempty"`
-	Advice         string       `json:"advice,omitempty" jsonschema:"something to do later, such as replace the cassette with the next chain; list_due repeats it until it is done"`
+	Advice         string       `json:"advice,omitempty" jsonschema:"what the workshop or the user said to do later, such as replace the cassette with the next chain; it becomes a to-do"`
+	Closes         []int64      `json:"closes,omitempty" jsonschema:"ids of the to-dos that this work settled"`
 }
 
 type logServiceOut struct {
-	Logged   serviceOut `json:"logged"`
-	Jobs     []jobOut   `json:"jobs,omitempty" jsonschema:"the jobs that were done, with their intervals"`
-	Due      []dueOut   `json:"due,omitempty" jsonschema:"how those jobs stand now: tell the user when each is next, and whether a spare is ready"`
-	Assumed  []string   `json:"assumed,omitempty" jsonschema:"what was filled in for the user; tell them"`
-	Warnings []string   `json:"warnings,omitempty" jsonschema:"ask the user about these"`
+	Logged    serviceOut `json:"logged"`
+	Jobs      []jobOut   `json:"jobs,omitempty" jsonschema:"the jobs that were done, with their intervals"`
+	Due       []dueOut   `json:"due,omitempty" jsonschema:"how those jobs stand now: tell the user when each is next, and whether a spare is ready"`
+	MaySettle []todoOut  `json:"may_settle,omitempty" jsonschema:"open to-dos that this work may have settled: ask the user, and close them with save_todo"`
+	Assumed   []string   `json:"assumed,omitempty" jsonschema:"what was filled in for the user; tell them"`
+	Warnings  []string   `json:"warnings,omitempty" jsonschema:"ask the user about these"`
 }
 
 func (t *tools) logService(ctx context.Context, _ *mcp.CallToolRequest, in logServiceIn) (*mcp.CallToolResult, logServiceOut, error) {
@@ -125,7 +127,7 @@ func (t *tools) logService(ctx context.Context, _ *mcp.CallToolRequest, in logSe
 	}
 	v, err := t.store.LogVisit(ctx, maintenance.Visit{
 		Bike: in.Bike, DoneOn: doneOn, OdometerKm: in.OdometerKm, DoneBy: in.DoneBy, Work: work,
-		Cost: in.Cost, LabourCost: in.LabourCost, PartsCost: in.PartsCost, Note: in.Note, Advice: in.Advice,
+		Cost: in.Cost, LabourCost: in.LabourCost, PartsCost: in.PartsCost, Note: in.Note, Advice: in.Advice, Closes: in.Closes,
 	}, others)
 	if err != nil {
 		return nil, logServiceOut{}, err
@@ -139,6 +141,13 @@ func (t *tools) logService(ctx context.Context, _ *mcp.CallToolRequest, in logSe
 	l, err := t.readLogbook(ctx, nil, nil)
 	if err != nil {
 		return nil, out, err
+	}
+	for _, w := range v.Work {
+		for _, x := range l.maySettle(v.Bike, deref(w.PartID), w.Job, w.Title) {
+			if x.ServiceID != v.ID && !slices.ContainsFunc(out.MaySettle, func(o todoOut) bool { return o.ID == x.ID }) {
+				out.MaySettle = append(out.MaySettle, x)
+			}
+		}
 	}
 	for _, j := range l.jobs {
 		if j.Bike == v.Bike && slices.ContainsFunc(v.Work, func(w maintenance.Work) bool { return w.Job == j.Name }) {

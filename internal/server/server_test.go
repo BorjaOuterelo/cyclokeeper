@@ -89,7 +89,7 @@ type obj = map[string]any
 func TestWaxingFromSetupToReminderAndBack(t *testing.T) {
 	srv, now := start(t)
 	c := connect(t, srv.URL)
-	c.must("add_bike", obj{"name": "Road"}, nil)
+	c.must("save_bike", obj{"bike": "Road", "new": true}, nil)
 	c.must("save_job", obj{"bike": "Road", "job": "Wax chain", "every_km": 300}, nil)
 	c.must("save_job", obj{"bike": "Road", "job": "Sealant", "every_days": 90}, nil)
 
@@ -145,7 +145,7 @@ func TestWaxingFromSetupToReminderAndBack(t *testing.T) {
 func TestMostUrgentFirst(t *testing.T) {
 	srv, _ := start(t)
 	c := connect(t, srv.URL)
-	c.must("add_bike", obj{"name": "MTB"}, nil)
+	c.must("save_bike", obj{"bike": "MTB", "new": true}, nil)
 	for job, km := range map[string]int{"A ok": 1000, "B due": 100} {
 		c.must("save_job", obj{"bike": "MTB", "job": job, "every_km": km}, nil)
 		c.must("log_service", obj{"bike": "MTB", "job": job, "odometer_km": 0}, nil)
@@ -160,7 +160,7 @@ func TestMostUrgentFirst(t *testing.T) {
 func TestMistakesAreRejected(t *testing.T) {
 	srv, _ := start(t)
 	c := connect(t, srv.URL)
-	c.must("add_bike", obj{"name": "Road"}, nil)
+	c.must("save_bike", obj{"bike": "Road", "new": true}, nil)
 	c.must("save_job", obj{"bike": "Road", "job": "Wax", "every_km": 300}, nil)
 	for name, call := range map[string]struct {
 		tool string
@@ -187,7 +187,7 @@ func TestMistakesAreRejected(t *testing.T) {
 func TestWorkshopVisitWithAdvice(t *testing.T) {
 	srv, _ := start(t)
 	c := connect(t, srv.URL)
-	c.must("add_bike", obj{"name": "MTB"}, nil)
+	c.must("save_bike", obj{"bike": "MTB", "new": true}, nil)
 	c.must("save_job", obj{"bike": "MTB", "job": "Fork service", "every_hours": 50, "start_date": "2024-05-01"}, nil)
 	due := func() listDueOut {
 		var out listDueOut
@@ -203,23 +203,23 @@ func TestWorkshopVisitWithAdvice(t *testing.T) {
 	if *v.Logged.Cost != 85.5 || len(v.Logged.Work) != 2 || v.Logged.Work[1].Measurements[0].Unit != "mm" {
 		t.Errorf("logged = %+v", v.Logged)
 	}
-	if got := due(); len(got.Advice) != 1 || got.Advice[0].ServiceID != v.Logged.ID {
-		t.Errorf("advice = %+v", got.Advice)
+	if got := due(); len(got.Todos) != 1 || got.Todos[0].ServiceID != v.Logged.ID {
+		t.Errorf("todos = %+v", got.Todos)
 	}
 	c.must("update_service", obj{"id": v.Logged.ID, "advice_done": true}, nil)
-	if got := due(); len(got.Advice) != 0 {
-		t.Errorf("advice still open: %+v", got.Advice)
+	if got := due(); len(got.Todos) != 0 {
+		t.Errorf("advice still open: %+v", got.Todos)
 	}
 }
 
 func TestRetiredBikeGetsNoReminders(t *testing.T) {
 	srv, _ := start(t)
 	c := connect(t, srv.URL)
-	c.must("add_bike", obj{"name": "Old"}, nil)
+	c.must("save_bike", obj{"bike": "Old", "new": true}, nil)
 	c.must("save_job", obj{"bike": "Old", "job": "Check", "every_days": 30}, nil)
 	c.must("fit_part", obj{"bike": "Old", "type": "Chain", "odometer_km": 0, "replace_after_km": 100}, nil)
 	var jobs listJobsOut
-	c.must("update_bike", obj{"bike": "Old", "new_name": "Older", "retired": true}, &jobs)
+	c.must("save_bike", obj{"bike": "Old", "new_name": "Older", "retired": true}, &jobs)
 	if len(jobs.Bikes) != 0 || len(jobs.Jobs) != 0 || len(jobs.RetiredBikes) != 1 || jobs.RetiredBikes[0] != "Older" {
 		t.Errorf("jobs = %+v", jobs)
 	}

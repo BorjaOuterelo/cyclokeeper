@@ -24,13 +24,19 @@ const (
 	PartBought  = "part"
 	BikeBought  = "bike"
 	BikeSold    = "sale"
+	OtherCost   = "other"
 )
 
 // Expenses lists what was paid, each amount once. A part that is on the bill of a
 // service is left out, as the bill has it. A part counts on the day it was
 // bought or, if unknown, first fitted. One that came with the bike cost nothing.
-func Expenses(bikes []Bike, visits []Visit, parts []Part) []Expense {
+func Expenses(bikes []Bike, visits []Visit, parts []Part, entries []Entry) []Expense {
 	var out []Expense
+	for _, e := range entries {
+		if e.Cost != nil {
+			out = append(out, Expense{&e.On, e.Bike, OtherCost, e.What, e.Cost})
+		}
+	}
 	bought := map[string]*time.Time{}
 	for _, b := range bikes {
 		bought[b.Name] = b.BoughtOn
@@ -82,11 +88,12 @@ func boolInt(b bool) int {
 type YearSpending struct {
 	Year                          int // 0 if the date is unknown
 	Services, Parts, Bikes, Sales float64
-	NoPrice                       int // parts without a price
+	Other                         float64 // from diary entries, such as a helmet or a bike fit
+	NoPrice                       int     // parts without a price
 }
 
 // Total is what upkeep cost that year.
-func (y YearSpending) Total() float64 { return cents(y.Services + y.Parts) }
+func (y YearSpending) Total() float64 { return cents(y.Services + y.Parts + y.Other) }
 
 // Spending adds up expenses by year, newest first and undated ones last.
 func Spending(expenses []Expense) []YearSpending {
@@ -105,7 +112,7 @@ func Spending(expenses []Expense) []YearSpending {
 			y.NoPrice++
 			continue
 		}
-		sum := map[string]*float64{ServiceBill: &y.Services, PartBought: &y.Parts, BikeBought: &y.Bikes, BikeSold: &y.Sales}[e.Kind]
+		sum := map[string]*float64{ServiceBill: &y.Services, PartBought: &y.Parts, BikeBought: &y.Bikes, BikeSold: &y.Sales, OtherCost: &y.Other}[e.Kind]
 		*sum = cents(*sum + *e.Amount)
 	}
 	var out []YearSpending

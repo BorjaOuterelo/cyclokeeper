@@ -50,26 +50,19 @@ type dueOut struct {
 	Spares   []string `json:"spares,omitempty" jsonschema:"parts on the shelf that could go on instead, and whether they are ready"`
 }
 
-type adviceOut struct {
-	ServiceID int64  `json:"service_id" jsonschema:"when it is dealt with, call update_service with this id and advice_done"`
-	Bike      string `json:"bike"`
-	Date      string `json:"date"`
-	Advice    string `json:"advice"`
-}
-
 type askOut struct {
-	AskAbout []rideOut `json:"ask_about,omitempty" jsonschema:"rides since the last waxing, or another job that rain matters to, of which nobody has said whether they were wet; newest first. Ask the user once and save the answer with log_ride"`
+	AskAbout []rideOut `json:"ask_about,omitempty" jsonschema:"rides since the last waxing, or another job that rain matters to, of which nobody has said whether they were wet; newest first. Ask the user once and save the answer with save_rides, giving id and wet"`
 	AskMore  int       `json:"ask_about_more,omitempty" jsonschema:"how many older ones were left out"`
 }
 
 type listDueOut struct {
-	Today      string      `json:"today"`
-	Until      string      `json:"until,omitempty" jsonschema:"the day that then is about"`
-	Assumed    []string    `json:"assumed,omitempty" jsonschema:"the km that then rests on; tell the user"`
-	Jobs       []dueOut    `json:"jobs"`
-	Advice     []adviceOut `json:"advice,omitempty" jsonschema:"advice from past services, still open"`
-	Warnings   []string    `json:"warnings,omitempty" jsonschema:"odometers in the log that contradict each other; tell the user and offer to correct the wrong one"`
-	Warranties []string    `json:"warranties_ending,omitempty" jsonschema:"warranties that end within a month; tell the user, in case there is something to claim"`
+	Today      string    `json:"today"`
+	Until      string    `json:"until,omitempty" jsonschema:"the day that then is about"`
+	Assumed    []string  `json:"assumed,omitempty" jsonschema:"the km that then rests on; tell the user"`
+	Jobs       []dueOut  `json:"jobs"`
+	Todos      []todoOut `json:"todos,omitempty" jsonschema:"what is still to be done or bought, most urgent first"`
+	Warnings   []string  `json:"warnings,omitempty" jsonschema:"odometers in the log that contradict each other; tell the user and offer to correct the wrong one"`
+	Warranties []string  `json:"warranties_ending,omitempty" jsonschema:"warranties that end within a month; tell the user, in case there is something to claim"`
 	askOut
 }
 
@@ -84,7 +77,7 @@ type logbook struct {
 	partRecords map[partJob]partRecord
 	rides       []maintenance.Ride
 	waxes       []maintenance.Wax
-	advice      []maintenance.Visit
+	todos       []maintenance.Todo // open ones
 	known       knownOdometers
 	hours       map[string]float64 // given now, since a job was last done, by bike and job
 	rideHours   []maintenance.RideHours
@@ -120,7 +113,7 @@ func (t *tools) readLogbook(ctx context.Context, odometers []odometerIn, hours [
 	if l.rideHours, err = t.store.RideHours(ctx); err != nil {
 		return nil, err
 	}
-	if l.advice, err = t.store.History(ctx, store.VisitFilter{OpenAdvice: true}); err != nil {
+	if l.todos, err = t.store.Todos(ctx, true); err != nil {
 		return nil, err
 	}
 
@@ -161,7 +154,7 @@ func (t *tools) listDue(ctx context.Context, _ *mcp.CallToolRequest, in listDueI
 // answer puts together everything that is or may be due, most urgent first.
 func (l *logbook) answer(ahead *forecast) listDueOut {
 	out := listDueOut{Today: l.today.Format(maintenance.DateLayout), Jobs: []dueOut{}, Warnings: clashTexts(l.known.doubts),
-		Warranties: maintenance.WarrantiesEnding(l.bikes, l.parts, l.today), askOut: l.toAskAbout()}
+		Warranties: maintenance.WarrantiesEnding(l.bikes, l.parts, l.today), Todos: l.openTodos(ahead), askOut: l.toAskAbout()}
 	if ahead != nil {
 		out.Until, out.Assumed = ahead.until, ahead.assumed
 	}
@@ -172,9 +165,6 @@ func (l *logbook) answer(ahead *forecast) listDueOut {
 	}
 	out.Jobs = append(out.Jobs, l.replacementsDue(ahead)...)
 	out.Jobs = append(out.Jobs, waxChangesDue(l.waxes)...)
-	for _, v := range l.advice {
-		out.Advice = append(out.Advice, adviceOut{v.ID, v.Bike, v.DoneOn.Format(maintenance.DateLayout), v.Advice})
-	}
 	slices.SortStableFunc(out.Jobs, func(a, b dueOut) int {
 		return cmp.Or(cmp.Compare(maintenance.Status(a.Status).Rank(), maintenance.Status(b.Status).Rank()), cmp.Compare(rankThen(a), rankThen(b)))
 	})

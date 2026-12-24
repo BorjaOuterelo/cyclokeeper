@@ -8,24 +8,35 @@ import (
 	"time"
 )
 
-// Entry is one thing that happened to a bike.
-type Entry struct {
+// DiaryLine is one thing that happened to a bike, from any record.
+type DiaryLine struct {
 	On        time.Time
-	Kind      string // service, parts or ride
+	Kind      string // service, parts, ride or the kind of an Entry
 	Text      string
 	Km        *float64 // the bike's odometer, or the length of a ride
 	Cost      *float64
 	ServiceID int64 // only for a service
+	EntryID   int64 // only for what the rider wrote
+	Link      string
 }
 
 // Diary puts together what happened to a bike, newest first: services, parts
-// that went on or came off, and the rides that were wet or have a note. Parts
-// lent by another bike are in that bike's diary.
-func Diary(bike string, visits []Visit, parts []Part, rides []Ride) []Entry {
-	var out []Entry
+// that went on or came off, the rides that were wet or have a note, and what the
+// rider wrote. Parts lent by another bike are in that bike's diary.
+func Diary(bike string, visits []Visit, parts []Part, rides []Ride, entries []Entry) []DiaryLine {
+	var out []DiaryLine
+	for _, e := range entries {
+		if e.Bike == bike {
+			text := e.What
+			if e.Part != "" {
+				text += ", " + e.Part
+			}
+			out = append(out, DiaryLine{On: e.On, Kind: e.Kind, Text: text, Km: e.OdometerKm, Cost: e.Cost, EntryID: e.ID, Link: e.Link})
+		}
+	}
 	for _, v := range visits {
 		if v.Bike == bike {
-			out = append(out, Entry{On: v.DoneOn, Kind: "service", Text: v.Summary(), Km: v.OdometerKm, Cost: v.Cost, ServiceID: v.ID})
+			out = append(out, DiaryLine{On: v.DoneOn, Kind: "service", Text: v.Summary(), Km: v.OdometerKm, Cost: v.Cost, ServiceID: v.ID})
 		}
 	}
 	// Parts changed on one day are one entry, or a new bike would fill the diary.
@@ -75,7 +86,7 @@ func Diary(bike string, visits []Visit, parts []Part, rides []Ride) []Entry {
 		if len(c.on) > 0 {
 			text = append(text, "On: "+strings.Join(c.on, "; "))
 		}
-		out = append(out, Entry{On: day, Kind: "parts", Text: strings.Join(text, ". ")})
+		out = append(out, DiaryLine{On: day, Kind: "parts", Text: strings.Join(text, ". ")})
 	}
 	for _, r := range rides {
 		if r.Bike != bike || (!r.Wet && r.Note == "") {
@@ -88,10 +99,10 @@ func Diary(bike string, visits []Visit, parts []Part, rides []Ride) []Entry {
 			}
 		}
 		km := r.Km
-		out = append(out, Entry{On: r.On, Kind: "ride", Text: strings.Join(text, ": "), Km: &km})
+		out = append(out, DiaryLine{On: r.On, Kind: "ride", Text: strings.Join(text, ": "), Km: &km})
 	}
-	slices.SortFunc(out, func(a, b Entry) int {
-		return cmp.Or(b.On.Compare(a.On), cmp.Compare(a.Kind, b.Kind), cmp.Compare(b.ServiceID, a.ServiceID), cmp.Compare(a.Text, b.Text))
+	slices.SortFunc(out, func(a, b DiaryLine) int {
+		return cmp.Or(b.On.Compare(a.On), cmp.Compare(a.Kind, b.Kind), cmp.Compare(b.ServiceID, a.ServiceID), cmp.Compare(b.EntryID, a.EntryID), cmp.Compare(a.Text, b.Text))
 	})
 	return out
 }

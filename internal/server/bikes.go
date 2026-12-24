@@ -3,6 +3,7 @@ package server
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -12,10 +13,6 @@ import (
 	"github.com/BorjaOuterelo/cyclokeeper/internal/maintenance"
 	"github.com/BorjaOuterelo/cyclokeeper/internal/store"
 )
-
-type addBikeIn struct {
-	Name string `json:"name" jsonschema:"use the same name as in the user's ride source"`
-}
 
 type savedBikeOut struct {
 	Bike bikeOut `json:"bike" jsonschema:"as it is saved now"`
@@ -51,15 +48,9 @@ func toBikeOut(b store.Bike, numbers bool) bikeOut {
 	return out
 }
 
-func (t *tools) addBike(ctx context.Context, _ *mcp.CallToolRequest, in addBikeIn) (*mcp.CallToolResult, savedBikeOut, error) {
-	if err := t.store.AddBike(ctx, in.Name); err != nil {
-		return nil, savedBikeOut{}, err
-	}
-	return t.savedBike(ctx, in.Name)
-}
-
-type updateBikeIn struct {
-	Bike          string      `json:"bike" jsonschema:"bike name from list_jobs"`
+type saveBikeIn struct {
+	Bike          string      `json:"bike" jsonschema:"bike name from list_jobs; for a new bike, the same name as in the user's ride source"`
+	New           bool        `json:"new,omitempty" jsonschema:"true to add a bike that is not there yet"`
 	NewName       *string     `json:"new_name,omitempty"`
 	Retired       *bool       `json:"retired,omitempty" jsonschema:"true stops its reminders and keeps its history; false brings it back"`
 	Kind          *string     `json:"kind,omitempty" jsonschema:"such as road, gravel, mountain, city or trainer"`
@@ -80,7 +71,7 @@ type updateBikeIn struct {
 	Clear         []clearBike `json:"clear,omitempty" jsonschema:"fields to empty"`
 }
 
-func (t *tools) updateBike(ctx context.Context, _ *mcp.CallToolRequest, in updateBikeIn) (*mcp.CallToolResult, savedBikeOut, error) {
+func (t *tools) saveBike(ctx context.Context, _ *mcp.CallToolRequest, in saveBikeIn) (*mcp.CallToolResult, savedBikeOut, error) {
 	bought, err := t.optionalDate(in.BoughtOn)
 	if err != nil {
 		return nil, savedBikeOut{}, err
@@ -94,10 +85,13 @@ func (t *tools) updateBike(ctx context.Context, _ *mcp.CallToolRequest, in updat
 		return nil, savedBikeOut{}, err
 	}
 	if err := t.store.UpdateBike(ctx, in.Bike, store.BikeChange{
-		NewName: in.NewName, Retired: in.Retired, Kind: in.Kind, Brand: in.Brand, Model: in.Model, Year: in.Year, Size: in.Size,
+		New: in.New, NewName: in.NewName, Retired: in.Retired, Kind: in.Kind, Brand: in.Brand, Model: in.Model, Year: in.Year, Size: in.Size,
 		WeightKg: in.WeightKg, BoughtOn: bought, Price: in.Price, Seller: in.Seller, Notes: in.Notes, Serial: in.Serial, Registry: in.Registry,
 		WarrantyUntil: warranty, SoldOn: sold, SoldPrice: in.SoldPrice, Clear: texts(in.Clear),
 	}); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			err = fmt.Errorf("%w. If it is another bike and the user wants it added, set new", err)
+		}
 		return nil, savedBikeOut{}, err
 	}
 	return t.savedBike(ctx, cmp.Or(deref(in.NewName), in.Bike))
@@ -150,16 +144,19 @@ type yearOut struct {
 	KmTo      string   `json:"km_to,omitempty"`
 	Services  int      `json:"services"`
 	Cost      float64  `json:"service_cost,omitempty" jsonschema:"what those services cost, as far as noted"`
-	PartsCost float64  `json:"parts_cost,omitempty" jsonschema:"parts bought that year that are not on the bill of a service; add it to service_cost for the total"`
+	PartsCost float64  `json:"parts_cost,omitempty" jsonschema:"parts bought that year that are not on the bill of a service; the total is service_cost, parts_cost and other_cost together"`
+	OtherCost float64  `json:"other_cost,omitempty" jsonschema:"from diary entries, such as a bike fit"`
 }
 
 type entryOut struct {
 	Date      string   `json:"date"`
-	Kind      string   `json:"kind" jsonschema:"service, parts or ride"`
+	Kind      string   `json:"kind" jsonschema:"service, parts, ride or what the user noted, such as crash"`
 	What      string   `json:"what"`
 	Km        *float64 `json:"km,omitempty" jsonschema:"the bike's odometer, or for a ride its length"`
 	Cost      *float64 `json:"cost,omitempty"`
 	ServiceID int64    `json:"service_id,omitempty" jsonschema:"for update_service"`
+	EntryID   int64    `json:"entry_id,omitempty" jsonschema:"for save_entry"`
+	Link      string   `json:"link,omitempty" jsonschema:"where a receipt, photo or document is"`
 }
 
 type showBikeOut struct {
@@ -168,7 +165,7 @@ type showBikeOut struct {
 	OdometerDate string        `json:"odometer_date,omitempty"`
 	Parts        []bikePartOut `json:"parts" jsonschema:"what is on it now"`
 	Jobs         []dueOut      `json:"jobs" jsonschema:"its recurring jobs, most urgent first"`
-	Advice       []adviceOut   `json:"advice,omitempty" jsonschema:"advice from past services, still open"`
+	Todos        []todoOut     `json:"todos,omitempty" jsonschema:"what is still to be done or bought for it, most urgent first"`
 	Years        []yearOut     `json:"years,omitempty"`
 	Diary        []entryOut    `json:"diary" jsonschema:"what happened to it, newest first"`
 	More         int           `json:"more,omitempty" jsonschema:"how many older entries were left out"`
@@ -238,40 +235,43 @@ func (t *tools) showBike(ctx context.Context, _ *mcp.CallToolRequest, in showBik
 			out.Jobs = append(out.Jobs, j)
 		}
 	}
-	for _, a := range due.Advice {
+	for _, a := range due.Todos {
 		if a.Bike == b.Name {
-			out.Advice = append(out.Advice, a)
+			out.Todos = append(out.Todos, a)
 		}
 	}
-	partsCost := map[int]float64{}
-	for _, y := range maintenance.Spending(slices.DeleteFunc(maintenance.Expenses(nil, nil, parts), func(e maintenance.Expense) bool { return e.Bike != b.Name })) {
-		partsCost[y.Year] = y.Parts
+	entries, err := t.store.Entries(ctx)
+	if err != nil {
+		return nil, out, err
+	}
+	bought := map[int]maintenance.YearSpending{} // what is on no bill of a service
+	for _, y := range maintenance.Spending(slices.DeleteFunc(maintenance.Expenses(nil, nil, parts, entries), func(e maintenance.Expense) bool { return e.Bike != b.Name })) {
+		bought[y.Year] = y
 	}
 	for _, y := range maintenance.Years(b.Name, known.log, visits) {
-		o := yearOut{Year: y.Year, KmFrom: dateString(y.From), KmTo: dateString(y.To), Services: y.Services, Cost: y.Cost, PartsCost: partsCost[y.Year]}
+		o := yearOut{Year: y.Year, KmFrom: dateString(y.From), KmTo: dateString(y.To), Services: y.Services, Cost: y.Cost, PartsCost: bought[y.Year].Parts, OtherCost: bought[y.Year].Other}
 		if y.Km != nil {
 			o.Km = round(*y.Km)
 		}
 		out.Years = append(out.Years, o)
-		delete(partsCost, y.Year)
+		delete(bought, y.Year)
 	}
-	for year, cost := range partsCost {
-		if year != 0 && cost > 0 {
-			out.Years = append(out.Years, yearOut{Year: year, PartsCost: cost})
+	for year, y := range bought {
+		if year != 0 && y.Total() > 0 {
+			out.Years = append(out.Years, yearOut{Year: year, PartsCost: y.Parts, OtherCost: y.Other})
 		}
 	}
 	slices.SortFunc(out.Years, func(a, b yearOut) int { return cmp.Compare(b.Year, a.Year) })
-	entries := maintenance.Diary(b.Name, visits, parts, rides)
+	diary := maintenance.Diary(b.Name, visits, parts, rides, entries)
 	limit := 20
 	if in.Limit > 0 {
 		limit = min(in.Limit, 500)
 	}
-	if len(entries) > limit {
-		out.More = len(entries) - limit
-		entries = entries[:limit]
+	if len(diary) > limit {
+		out.More, diary = len(diary)-limit, diary[:limit]
 	}
-	for _, e := range entries {
-		o := entryOut{Date: e.On.Format(maintenance.DateLayout), Kind: e.Kind, What: e.Text, Cost: e.Cost, ServiceID: e.ServiceID}
+	for _, e := range diary {
+		o := entryOut{Date: e.On.Format(maintenance.DateLayout), Kind: e.Kind, What: e.Text, Cost: e.Cost, ServiceID: e.ServiceID, EntryID: e.EntryID, Link: e.Link}
 		if e.Km != nil {
 			o.Km = round(*e.Km)
 		}

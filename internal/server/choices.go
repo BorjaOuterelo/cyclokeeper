@@ -18,6 +18,9 @@ type (
 	clearService string
 	clearPart    string
 	clearUse     string
+	clearTodo    string
+	clearEntry   string
+	entryKind    string
 )
 
 var choices = &jsonschema.ForOptions{TypeSchemas: map[reflect.Type]*jsonschema.Schema{
@@ -28,6 +31,9 @@ var choices = &jsonschema.ForOptions{TypeSchemas: map[reflect.Type]*jsonschema.S
 	reflect.TypeFor[clearService](): oneOf("odometer_km", "cost", "labour_cost", "parts_cost"),
 	reflect.TypeFor[clearPart]():    oneOf("price", "bought_on", "warranty_until", "billed_in"),
 	reflect.TypeFor[clearUse]():     oneOf("fitted_on", "removed_on"),
+	reflect.TypeFor[clearTodo]():    oneOf("bike", "part_id", "due_date", "due_km"),
+	reflect.TypeFor[clearEntry]():   oneOf("bike", "part_id", "odometer_km", "cost"),
+	reflect.TypeFor[entryKind]():    oneOf(maintenance.EntryKinds...),
 }}
 
 func oneOf(values ...string) *jsonschema.Schema {

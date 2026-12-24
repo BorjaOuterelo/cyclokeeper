@@ -5,7 +5,7 @@ import "testing"
 func TestWetRidesBringTheWaxForward(t *testing.T) {
 	srv, _ := start(t)
 	c := connect(t, srv.URL)
-	c.must("add_bike", obj{"name": "Road"}, nil)
+	c.must("save_bike", obj{"bike": "Road", "new": true}, nil)
 	c.must("save_job", obj{"bike": "Road", "job": "Wax chain", "every_km": 300, "part_type": "Chain", "wet_factor": 2}, nil)
 	c.must("save_job", obj{"bike": "Road", "job": "Check bolts", "every_km": 300, "start_date": "2026-01-01", "start_km": 1000}, nil)
 	c.must("fit_part", obj{"bike": "Road", "type": "Chain", "odometer_km": 1000, "date": "2026-01-01"}, nil)
@@ -21,8 +21,8 @@ func TestWetRidesBringTheWaxForward(t *testing.T) {
 	}
 	ride := obj{"bike": "Road", "date": "2026-01-03", "km": 100, "wet": true, "ride_id": "77", "note": "soaked, puddles everywhere",
 		"weather": obj{"condition": "Cloudy", "temperature_c": 7.8, "humidity": 92, "wind_ms": 1.3}}
-	c.must("log_ride", ride, nil)
-	c.must("log_ride", ride, nil) // the same ride counts once
+	c.must("save_rides", obj{"rides": []obj{ride}}, nil)
+	c.must("save_rides", obj{"rides": []obj{ride}}, nil) // the same ride counts once
 	check(1160, "260 of 300 km (160 ridden, 100 of them wet)", "160 of 300 km")
 
 	var got listRidesOut
