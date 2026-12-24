@@ -159,7 +159,13 @@ func (t *tools) logService(ctx context.Context, _ *mcp.CallToolRequest, in logSe
 	for _, again := range v.Repeats(past) {
 		out.Warnings = append(out.Warnings, fmt.Sprintf("%s. If this is the same one, delete the new one, service %d, with delete_service.", again, v.ID))
 	}
-	return nil, out, err
+	if err != nil || v.Cost == nil {
+		return nil, out, err
+	}
+	for _, p := range l.parts { // fitted first and then billed
+		out.Warnings = append(out.Warnings, maintenance.BillDoubts(p, l.parts, []maintenance.Visit{v})...)
+	}
+	return nil, out, nil
 }
 
 type updateServiceIn struct {

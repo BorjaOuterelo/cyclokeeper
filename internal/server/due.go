@@ -63,12 +63,13 @@ type askOut struct {
 }
 
 type listDueOut struct {
-	Today    string      `json:"today"`
-	Until    string      `json:"until,omitempty" jsonschema:"the day that then is about"`
-	Assumed  []string    `json:"assumed,omitempty" jsonschema:"the km that then rests on; tell the user"`
-	Jobs     []dueOut    `json:"jobs"`
-	Advice   []adviceOut `json:"advice,omitempty" jsonschema:"advice from past services, still open"`
-	Warnings []string    `json:"warnings,omitempty" jsonschema:"odometers in the log that contradict each other; tell the user and offer to correct the wrong one"`
+	Today      string      `json:"today"`
+	Until      string      `json:"until,omitempty" jsonschema:"the day that then is about"`
+	Assumed    []string    `json:"assumed,omitempty" jsonschema:"the km that then rests on; tell the user"`
+	Jobs       []dueOut    `json:"jobs"`
+	Advice     []adviceOut `json:"advice,omitempty" jsonschema:"advice from past services, still open"`
+	Warnings   []string    `json:"warnings,omitempty" jsonschema:"odometers in the log that contradict each other; tell the user and offer to correct the wrong one"`
+	Warranties []string    `json:"warranties_ending,omitempty" jsonschema:"warranties that end within a month; tell the user, in case there is something to claim"`
 	askOut
 }
 
@@ -85,7 +86,8 @@ type logbook struct {
 	waxes       []maintenance.Wax
 	advice      []maintenance.Visit
 	known       knownOdometers
-	hours       map[string]float64 // since a job was last done, by bike and job
+	hours       map[string]float64 // given now, since a job was last done, by bike and job
+	rideHours   []maintenance.RideHours
 }
 
 func (t *tools) readLogbook(ctx context.Context, odometers []odometerIn, hours []hoursIn) (*logbook, error) {
@@ -113,6 +115,9 @@ func (t *tools) readLogbook(ctx context.Context, odometers []odometerIn, hours [
 		return nil, err
 	}
 	if l.waxes, err = t.store.Waxes(ctx); err != nil {
+		return nil, err
+	}
+	if l.rideHours, err = t.store.RideHours(ctx); err != nil {
 		return nil, err
 	}
 	if l.advice, err = t.store.History(ctx, store.VisitFilter{OpenAdvice: true}); err != nil {
@@ -155,7 +160,8 @@ func (t *tools) listDue(ctx context.Context, _ *mcp.CallToolRequest, in listDueI
 
 // answer puts together everything that is or may be due, most urgent first.
 func (l *logbook) answer(ahead *forecast) listDueOut {
-	out := listDueOut{Today: l.today.Format(maintenance.DateLayout), Jobs: []dueOut{}, Warnings: clashTexts(l.known.doubts), askOut: l.toAskAbout()}
+	out := listDueOut{Today: l.today.Format(maintenance.DateLayout), Jobs: []dueOut{}, Warnings: clashTexts(l.known.doubts),
+		Warranties: maintenance.WarrantiesEnding(l.bikes, l.parts, l.today), askOut: l.toAskAbout()}
 	if ahead != nil {
 		out.Until, out.Assumed = ahead.until, ahead.assumed
 	}
@@ -199,6 +205,8 @@ func (l *logbook) due(j maintenance.Job, ahead *forecast) dueOut {
 	reading := maintenance.Reading{OdometerKm: l.known.all.Get(j.Bike), WetKm: maintenance.WetKm(l.rides, j.Bike, since, nil)}
 	if h, ok := l.hours[key(j.Bike, j.Name)]; ok {
 		reading.Hours = &h
+	} else if j.EveryHours > 0 && since != nil {
+		reading.Hours, reading.HoursUpTo = maintenance.HoursKnown(l.rideHours, l.rides, j.Bike, *since)
 	}
 	if rec.TopUp != nil {
 		reading.TopUpKm, reading.TopUpWetKm = rec.TopUp.OdometerKm, maintenance.WetKm(l.rides, j.Bike, since, &rec.TopUp.DoneOn)
@@ -208,6 +216,9 @@ func (l *logbook) due(j maintenance.Job, ahead *forecast) dueOut {
 		then := j
 		missing := ahead.missing(j, j.Bike)
 		reading.OdometerKm = ahead.odometers.Get(j.Bike)
+		if on := reading.HoursUpTo; on != nil && maintenance.DaysBetween(*on, l.today) <= 1 {
+			reading.HoursUpTo = nil // as good as today's, so the plan goes on from there
+		}
 		if h := ahead.hours[key(j.Bike)]; j.EveryHours > 0 && reading.Hours != nil {
 			total := *reading.Hours + h
 			reading.Hours = &total

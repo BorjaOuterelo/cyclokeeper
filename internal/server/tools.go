@@ -27,13 +27,13 @@ const instructions = `Cyclokeeper is the diary of the user's bikes: details, par
 
 Cyclokeeper fetches no rides itself: you bring the distances, from whichever ride source the user has (such as Strava's MCP server, a bike computer's app or a file). Ask the user only if there is none.
 - Odometer: the bike's total distance, in km. Convert from metres if needed. For a past date, use the odometer as it was that day. For a part used on two bikes, save both.
-- Hours: the moving time of rides on that bike since the date given. Never estimate it.
+- Hours: only for a job that asks for them. Save the moving time of the rides since the date it names, with hours and hours_since. Never estimate it.
 - as_of or last_known_km means an older reading: give its date.
 - warnings about odometers mean that one of two is wrong: ask the user which, and correct it.
 
 What is due:
 - Lead with what is due, then soon, then open advice. Say whether a spare is ready, and how many jobs are fine.
-- If a job is needs_reading, get what missing asks for. For riding hours, or to look ahead to a trip or a date, call list_due.
+- If a job is needs_reading, get what missing asks for and save it. To look ahead to a trip or a date, call list_due.
 - ask_about lists rides that may have been wet: ask the user once and save the answer with log_ride. If you cannot ask, say so and save nothing.
 - If a waxing job shows wet km, say to dry the chain and wax it again soon.
 
@@ -86,6 +86,7 @@ type Store interface {
 	SaveOdometers(ctx context.Context, changes []store.OdometerChange) error
 	Odometers(ctx context.Context, bike string, since *time.Time) ([]maintenance.Logged, error)
 	KnownOdometers(ctx context.Context) ([]maintenance.Logged, error)
+	RideHours(ctx context.Context) ([]maintenance.RideHours, error)
 	ImportRides(ctx context.Context, rides []maintenance.Ride) (added, updated int, err error)
 	UndoLast(ctx context.Context) (undone store.Change, previous *store.Change, err error)
 	Ping(ctx context.Context) error
@@ -197,6 +198,18 @@ func (t *tools) dateOrToday(s string) (time.Time, error) {
 		return d, fmt.Errorf("date %s is in the future", s)
 	}
 	return d, nil
+}
+
+// anyDate reads a date that may be left out, or lie in the future.
+func anyDate(s string) (*time.Time, error) {
+	if s == "" {
+		return nil, nil
+	}
+	d, err := time.Parse(maintenance.DateLayout, s)
+	if err != nil {
+		return nil, fmt.Errorf("date %q is not YYYY-MM-DD", s)
+	}
+	return &d, nil
 }
 
 // optionalDate reads a date that may be left out.
@@ -334,7 +347,7 @@ func (t *tools) register(s *mcp.Server) {
 	change := &mcp.ToolAnnotations{DestructiveHint: &yes, OpenWorldHint: &no}
 
 	addTool(s, &mcp.Tool{Name: "list_due", Title: "See what is due", Annotations: read,
-		Description: "Work out which maintenance jobs are due, from the saved odometers, most urgent first, and when the others will be. Also looks ahead to a day or a planned trip, says which spare parts are ready and what advice is still open. After save_odometers it is only needed for riding hours or to look ahead."}, t.listDue)
+		Description: "Work out which maintenance jobs are due, from the saved odometers, most urgent first, and when the others will be. Also looks ahead to a day or a planned trip, says which spare parts are ready and what advice is still open. After save_odometers it is only needed to look ahead."}, t.listDue)
 	addTool(s, &mcp.Tool{Name: "get_guide", Title: "Read a guide", Annotations: read,
 		Description: "Read how to handle the less usual cases of one topic. Call it before the first of them, and before giving advice on wax."}, getGuide)
 	addTool(s, &mcp.Tool{Name: "list_jobs", Title: "List bikes and jobs", Annotations: read,
@@ -350,9 +363,11 @@ func (t *tools) register(s *mcp.Server) {
 	addTool(s, &mcp.Tool{Name: "add_bike", Title: "Add a bike", Annotations: add,
 		Description: "Add a bike. Adding one that exists changes nothing. Save its details with update_bike."}, t.addBike)
 	addTool(s, &mcp.Tool{Name: "update_bike", Title: "Change a bike", Annotations: edit,
-		Description: "Save what a bike is like (kind, brand, model, size, weight, price, notes), rename it, retire it, or bring it back. Omitted fields keep their value."}, t.updateBike)
+		Description: "Save what a bike is like (kind, brand, model, size, weight, price, frame number, warranty, notes), rename it, retire it, note its sale, or bring it back. Omitted fields keep their value."}, t.updateBike)
 	addTool(s, &mcp.Tool{Name: "show_bike", Title: "Show a bike", Annotations: read,
 		Description: "Show everything about one bike: what it is like, its odometer, the parts on it with their km, what is due, km and costs per year, and its diary of services, part changes and noted rides."}, t.showBike)
+	addTool(s, &mcp.Tool{Name: "show_spending", Title: "Show spending", Annotations: read,
+		Description: "Add up what bikes cost per year: services and parts, each amount once, with whole bikes and sales apart. Give a year to see each amount."}, t.showSpending)
 	addTool(s, &mcp.Tool{Name: "save_job", Title: "Save a recurring job", Annotations: edit,
 		Description: "Create a recurring job, change an existing one by the same name, or remove one made by mistake. Omitted fields keep their value. With several intervals, whichever runs out first makes it due."}, t.saveJob)
 	addTool(s, &mcp.Tool{Name: "list_parts", Title: "List parts", Annotations: read,
@@ -378,9 +393,9 @@ func (t *tools) register(s *mcp.Server) {
 	addTool(s, &mcp.Tool{Name: "share_parts", Title: "Share parts between bikes", Annotations: put,
 		Description: "Say that types of part on one bike are also used on another, such as an indoor trainer or a second bike with the same pedals, so they count the km of both. New parts of those types are shared too. Set stop to end it."}, t.shareParts)
 	addTool(s, &mcp.Tool{Name: "save_odometers", Title: "Save odometers", Annotations: put,
-		Description: "Save the total km of one or more bikes, from any source, today or on past days, and see what is due with them. One reading is kept per bike and day; saving that day again corrects it."}, t.saveOdometers)
+		Description: "Save the total km of one or more bikes, from any source, today or on past days, and see what is due with them. Riding hours too, for jobs counted in hours. One reading is kept per bike and day; saving that day again corrects it."}, t.saveOdometers)
 	addTool(s, &mcp.Tool{Name: "list_odometers", Title: "List odometers", Annotations: read,
-		Description: "List the saved odometers, oldest first, and the km of each month."}, t.listOdometers)
+		Description: "List the saved odometers and riding hours, oldest first, and the km of each month."}, t.listOdometers)
 	addTool(s, &mcp.Tool{Name: "import_rides", Title: "Import rides", Annotations: put,
 		Description: "Add rides from any ride log to the bike's diary, when the user asks for it. A ride that is already there is updated and keeps the user's notes. It does not change odometers."}, t.importRides)
 	addTool(s, &mcp.Tool{Name: "log_ride", Title: "Log a wet or dry ride", Annotations: put,

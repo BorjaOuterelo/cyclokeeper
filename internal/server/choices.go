@@ -23,10 +23,10 @@ type (
 var choices = &jsonschema.ForOptions{TypeSchemas: map[reflect.Type]*jsonschema.Schema{
 	reflect.TypeFor[reason]():       oneOf(append([]string{""}, maintenance.Reasons...)...), // empty is unknown
 	reflect.TypeFor[guideTopic]():   oneOf(guideTopics...),
-	reflect.TypeFor[clearBike]():    oneOf("bought_on", "price"),
+	reflect.TypeFor[clearBike]():    oneOf("bought_on", "price", "warranty_until", "sold_on", "sold_price"),
 	reflect.TypeFor[clearJob]():     oneOf("start_date", "start_km"),
 	reflect.TypeFor[clearService](): oneOf("odometer_km", "cost", "labour_cost", "parts_cost"),
-	reflect.TypeFor[clearPart]():    oneOf("price"),
+	reflect.TypeFor[clearPart]():    oneOf("price", "bought_on", "warranty_until", "billed_in"),
 	reflect.TypeFor[clearUse]():     oneOf("fitted_on", "removed_on"),
 }}
 

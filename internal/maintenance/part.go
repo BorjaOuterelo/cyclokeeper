@@ -50,9 +50,15 @@ type Part struct {
 	Price     *float64
 	Seller    string // where it was bought
 	Set       string // parts with the same set name are swapped together
-	Retired   bool
-	ForBike   string // the bike that a new spare was bought for; empty is any
-	Uses      []Use  // oldest first
+
+	Serial        string // shown only when the rider asks
+	BoughtOn      *time.Time
+	WarrantyUntil *time.Time
+	BilledIn      *int64 // the visit whose bill has its price already
+
+	Retired bool
+	ForBike string // the bike that a new spare was bought for; empty is any
+	Uses    []Use  // oldest first
 }
 
 // Validate reports whether the part's own details make sense.

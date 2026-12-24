@@ -162,6 +162,16 @@ A service can hold several things, recurring or not, with costs, products, measu
 
 Open advice comes back with every "what's due" until you say it's done.
 
+### Money, receipts and warranties
+
+> What did I spend on the bikes this year?
+
+You get services and parts, each amount once. If the price of a new chain is already on the shop's bill, say so when you save it. Whole bikes and sales are shown apart, so that they don't hide what upkeep costs. Parts without a price are counted out loud, so you know when the total is too low.
+
+> The road bike's frame number is WX1234, and its warranty ends on 1 March 2028.
+
+A warranty that ends within a month comes up with "what's due". Frame, register and serial numbers are only shown when you ask for them.
+
 ### Mistakes
 
 > Undo that.
@@ -178,11 +188,13 @@ Cyclokeeper keeps one odometer reading per bike and day, also for past days, so 
 
 A ride is kept once, however often you add it.
 
+Suspension service often goes by riding hours. When such a job needs them, the assistant adds up the moving time of your rides and saves it. Next time it only has to look up the hours since then.
+
 ### Daily reminder
 
 In an assistant that can run scheduled tasks with your connectors, schedule this once a day:
 
-> Get the current total km of each bike from my ride source and save them with Cyclokeeper's save_odometers, which answers with what is due. If a job needs riding hours, add up the moving time of rides on that bike since the date it gives and call list_due with them. If anything is due, email me a short list, due first, then soon. If nothing is due, do nothing.
+> Get the current total km of each bike from my ride source and save them with Cyclokeeper's save_odometers, which answers with what is due. If a job needs riding hours, add up the moving time of rides on that bike since the date it gives, and save it with hours and hours_since. If anything is due, email me a short list, due first, then soon. If nothing is due, do nothing.
 
 ## Tools
 
@@ -194,6 +206,7 @@ In an assistant that can run scheduled tasks with your connectors, schedule this
 | `log_service` | Records work done, from a quick top-up to a workshop visit, and says when it is next |
 | `get_history` | Finds past services, one-off work and part changes: when it was last done, and how long it usually lasts |
 | `update_service` | Corrects a service, or marks its advice as done |
+| `show_spending` | Adds up what the bikes cost per year |
 | `save_job` | Creates, changes, renames or pauses a job, or removes one made by mistake |
 | `delete_service` | Removes a service logged by mistake |
 | `add_bike` | Adds a bike |

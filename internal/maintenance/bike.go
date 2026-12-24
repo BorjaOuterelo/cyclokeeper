@@ -20,6 +20,12 @@ type Bike struct {
 	Price    *float64
 	Seller   string
 	Notes    string
+
+	Serial        string // the frame number; shown only when the rider asks
+	Registry      string // its number in a register of bikes; the same
+	WarrantyUntil *time.Time
+	SoldOn        *time.Time
+	SoldPrice     *float64
 }
 
 // Validate reports whether the details make sense.
@@ -33,8 +39,14 @@ func (b Bike) Validate() error {
 	if !(b.WeightKg >= 0 && b.WeightKg < 200) { // also catches NaN, and grams given as kg
 		return errors.New("the weight must be in kg, between 0 and 200")
 	}
-	if b.Price != nil && !(*b.Price >= 0) {
+	if (b.Price != nil && !(*b.Price >= 0)) || (b.SoldPrice != nil && !(*b.SoldPrice >= 0)) {
 		return errors.New("the price cannot be negative")
+	}
+	if b.SoldPrice != nil && b.SoldOn == nil {
+		return errors.New("a sale needs its day too, in sold_on")
+	}
+	if b.SoldOn != nil && !b.Retired {
+		return errors.New("the bike was sold, so it stays retired; clear sold_on and sold_price if that is wrong")
 	}
 	return nil
 }

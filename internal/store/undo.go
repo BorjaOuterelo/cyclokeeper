@@ -17,6 +17,10 @@ const keepChanges = 100
 // undoable are the tables that hold the rider's data. Each has an integer id.
 var undoable = []string{"bikes", "shares", "jobs", "parts", "part_uses", "waxes", "visits", "work", "rides"}
 
+// routine are the tables with readings, which come in every day. They stay out
+// of undo, where they would push out the changes a rider wants to take back.
+var routine = []string{"odometers", "ride_hours"}
+
 // Change is one past change to the log.
 type Change struct {
 	ID     int64

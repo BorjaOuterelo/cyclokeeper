@@ -30,15 +30,25 @@ func (t *tools) savedBike(ctx context.Context, name string) (*mcp.CallToolResult
 	var out savedBikeOut
 	for _, b := range bikes {
 		if key(b.Name) == key(name) {
-			out.Bike = toBikeOut(b)
+			out.Bike = toBikeOut(b, false)
 		}
 	}
 	_, out.listJobsOut, err = t.listJobs(ctx, nil, empty{})
 	return nil, out, err
 }
 
-func toBikeOut(b store.Bike) bikeOut {
-	return bikeOut{b.Name, b.Retired, b.Kind, b.Brand, b.Model, b.Year, b.Size, b.WeightKg, dateString(b.BoughtOn), b.Price, b.Seller, b.Notes}
+// toBikeOut leaves the frame and register numbers out unless they are asked for,
+// so that they don't end up in every chat about the bike.
+func toBikeOut(b store.Bike, numbers bool) bikeOut {
+	out := bikeOut{Name: b.Name, Retired: b.Retired, Kind: b.Kind, Brand: b.Brand, Model: b.Model, Year: b.Year, Size: b.Size, WeightKg: b.WeightKg,
+		BoughtOn: dateString(b.BoughtOn), Price: b.Price, Seller: b.Seller, Notes: b.Notes, WarrantyUntil: dateString(b.WarrantyUntil),
+		SoldOn: dateString(b.SoldOn), SoldPrice: b.SoldPrice}
+	if numbers {
+		out.Serial, out.Registry = b.Serial, b.Registry
+	} else {
+		out.NumbersSaved = b.Serial != "" || b.Registry != ""
+	}
+	return out
 }
 
 func (t *tools) addBike(ctx context.Context, _ *mcp.CallToolRequest, in addBikeIn) (*mcp.CallToolResult, savedBikeOut, error) {
@@ -49,20 +59,25 @@ func (t *tools) addBike(ctx context.Context, _ *mcp.CallToolRequest, in addBikeI
 }
 
 type updateBikeIn struct {
-	Bike     string      `json:"bike" jsonschema:"bike name from list_jobs"`
-	NewName  *string     `json:"new_name,omitempty"`
-	Retired  *bool       `json:"retired,omitempty" jsonschema:"true stops its reminders and keeps its history; false brings it back"`
-	Kind     *string     `json:"kind,omitempty" jsonschema:"such as road, gravel, mountain, city or trainer"`
-	Brand    *string     `json:"brand,omitempty"`
-	Model    *string     `json:"model,omitempty"`
-	Year     *int        `json:"year,omitempty" jsonschema:"model year"`
-	Size     *string     `json:"size,omitempty" jsonschema:"frame size, such as 54 or M"`
-	WeightKg *float64    `json:"weight_kg,omitempty"`
-	BoughtOn string      `json:"bought_on,omitempty" jsonschema:"YYYY-MM-DD"`
-	Price    *float64    `json:"price,omitempty"`
-	Seller   *string     `json:"seller,omitempty" jsonschema:"where it was bought"`
-	Notes    *string     `json:"notes,omitempty" jsonschema:"anything worth knowing, such as colour, tyre pressures or bike fit; replaces the old notes"`
-	Clear    []clearBike `json:"clear,omitempty" jsonschema:"fields to empty"`
+	Bike          string      `json:"bike" jsonschema:"bike name from list_jobs"`
+	NewName       *string     `json:"new_name,omitempty"`
+	Retired       *bool       `json:"retired,omitempty" jsonschema:"true stops its reminders and keeps its history; false brings it back"`
+	Kind          *string     `json:"kind,omitempty" jsonschema:"such as road, gravel, mountain, city or trainer"`
+	Brand         *string     `json:"brand,omitempty"`
+	Model         *string     `json:"model,omitempty"`
+	Year          *int        `json:"year,omitempty" jsonschema:"model year"`
+	Size          *string     `json:"size,omitempty" jsonschema:"frame size, such as 54 or M"`
+	WeightKg      *float64    `json:"weight_kg,omitempty"`
+	BoughtOn      string      `json:"bought_on,omitempty" jsonschema:"YYYY-MM-DD"`
+	Price         *float64    `json:"price,omitempty"`
+	Seller        *string     `json:"seller,omitempty" jsonschema:"where it was bought"`
+	Notes         *string     `json:"notes,omitempty" jsonschema:"anything worth knowing, such as colour, tyre pressures or bike fit; replaces the old notes"`
+	Serial        *string     `json:"serial,omitempty" jsonschema:"frame number"`
+	Registry      *string     `json:"registry,omitempty" jsonschema:"its number in a register of bikes, and which one"`
+	WarrantyUntil string      `json:"warranty_until,omitempty" jsonschema:"last day of the warranty, YYYY-MM-DD"`
+	SoldOn        string      `json:"sold_on,omitempty" jsonschema:"YYYY-MM-DD; also retires the bike"`
+	SoldPrice     *float64    `json:"sold_price,omitempty"`
+	Clear         []clearBike `json:"clear,omitempty" jsonschema:"fields to empty"`
 }
 
 func (t *tools) updateBike(ctx context.Context, _ *mcp.CallToolRequest, in updateBikeIn) (*mcp.CallToolResult, savedBikeOut, error) {
@@ -70,9 +85,18 @@ func (t *tools) updateBike(ctx context.Context, _ *mcp.CallToolRequest, in updat
 	if err != nil {
 		return nil, savedBikeOut{}, err
 	}
+	warranty, err := anyDate(in.WarrantyUntil)
+	if err != nil {
+		return nil, savedBikeOut{}, err
+	}
+	sold, err := t.optionalDate(in.SoldOn)
+	if err != nil {
+		return nil, savedBikeOut{}, err
+	}
 	if err := t.store.UpdateBike(ctx, in.Bike, store.BikeChange{
 		NewName: in.NewName, Retired: in.Retired, Kind: in.Kind, Brand: in.Brand, Model: in.Model, Year: in.Year, Size: in.Size,
-		WeightKg: in.WeightKg, BoughtOn: bought, Price: in.Price, Seller: in.Seller, Notes: in.Notes, Clear: texts(in.Clear),
+		WeightKg: in.WeightKg, BoughtOn: bought, Price: in.Price, Seller: in.Seller, Notes: in.Notes, Serial: in.Serial, Registry: in.Registry,
+		WarrantyUntil: warranty, SoldOn: sold, SoldPrice: in.SoldPrice, Clear: texts(in.Clear),
 	}); err != nil {
 		return nil, savedBikeOut{}, err
 	}
@@ -80,23 +104,30 @@ func (t *tools) updateBike(ctx context.Context, _ *mcp.CallToolRequest, in updat
 }
 
 type showBikeIn struct {
-	Bike  string `json:"bike" jsonschema:"bike name from list_jobs"`
-	Limit int    `json:"limit,omitempty" jsonschema:"how many diary entries, newest first; 20 if omitted, 500 at most"`
+	Bike    string `json:"bike" jsonschema:"bike name from list_jobs"`
+	Limit   int    `json:"limit,omitempty" jsonschema:"how many diary entries, newest first; 20 if omitted, 500 at most"`
+	Numbers bool   `json:"numbers,omitempty" jsonschema:"true to see the frame, register and serial numbers; only when the user asks for them"`
 }
 
 type bikeOut struct {
-	Name     string   `json:"name"`
-	Retired  bool     `json:"retired,omitempty"`
-	Kind     string   `json:"kind,omitempty"`
-	Brand    string   `json:"brand,omitempty"`
-	Model    string   `json:"model,omitempty"`
-	Year     int      `json:"year,omitempty" jsonschema:"model year"`
-	Size     string   `json:"size,omitempty"`
-	WeightKg float64  `json:"weight_kg,omitempty"`
-	BoughtOn string   `json:"bought_on,omitempty"`
-	Price    *float64 `json:"price,omitempty"`
-	Seller   string   `json:"seller,omitempty"`
-	Notes    string   `json:"notes,omitempty"`
+	Name          string   `json:"name"`
+	Retired       bool     `json:"retired,omitempty"`
+	Kind          string   `json:"kind,omitempty"`
+	Brand         string   `json:"brand,omitempty"`
+	Model         string   `json:"model,omitempty"`
+	Year          int      `json:"year,omitempty" jsonschema:"model year"`
+	Size          string   `json:"size,omitempty"`
+	WeightKg      float64  `json:"weight_kg,omitempty"`
+	BoughtOn      string   `json:"bought_on,omitempty"`
+	Price         *float64 `json:"price,omitempty"`
+	Seller        string   `json:"seller,omitempty"`
+	Notes         string   `json:"notes,omitempty"`
+	WarrantyUntil string   `json:"warranty_until,omitempty"`
+	SoldOn        string   `json:"sold_on,omitempty"`
+	SoldPrice     *float64 `json:"sold_price,omitempty"`
+	Serial        string   `json:"serial,omitempty" jsonschema:"frame number"`
+	Registry      string   `json:"registry,omitempty" jsonschema:"its number in a register of bikes"`
+	NumbersSaved  bool     `json:"numbers_saved,omitempty" jsonschema:"its frame or register number is saved; show_bike with numbers shows it"`
 }
 
 type bikePartOut struct {
@@ -109,15 +140,17 @@ type bikePartOut struct {
 	AsOf     string   `json:"as_of,omitempty" jsonschema:"the km are from this day, not from today"`
 	FittedOn string   `json:"fitted_on,omitempty"`
 	Shared   []string `json:"shared_with,omitempty" jsonschema:"other bikes that use it too"`
+	Serial   string   `json:"serial,omitempty"`
 }
 
 type yearOut struct {
-	Year     int      `json:"year"`
-	Km       *float64 `json:"km,omitempty" jsonschema:"km between the odometers of km_from and km_to; not the whole year if those days are not near its ends"`
-	KmFrom   string   `json:"km_from,omitempty"`
-	KmTo     string   `json:"km_to,omitempty"`
-	Services int      `json:"services"`
-	Cost     float64  `json:"service_cost,omitempty" jsonschema:"what those services cost, as far as noted"`
+	Year      int      `json:"year"`
+	Km        *float64 `json:"km,omitempty" jsonschema:"km between the odometers of km_from and km_to; not the whole year if those days are not near its ends"`
+	KmFrom    string   `json:"km_from,omitempty"`
+	KmTo      string   `json:"km_to,omitempty"`
+	Services  int      `json:"services"`
+	Cost      float64  `json:"service_cost,omitempty" jsonschema:"what those services cost, as far as noted"`
+	PartsCost float64  `json:"parts_cost,omitempty" jsonschema:"parts bought that year that are not on the bill of a service; add it to service_cost for the total"`
 }
 
 type entryOut struct {
@@ -152,7 +185,7 @@ func (t *tools) showBike(ctx context.Context, _ *mcp.CallToolRequest, in showBik
 		return nil, out, err
 	}
 	b := bikes[slices.IndexFunc(bikes, func(b store.Bike) bool { return key(b.Name) == key(in.Bike) })]
-	out.Bike = toBikeOut(b)
+	out.Bike = toBikeOut(b, in.Numbers)
 
 	parts, err := t.store.Parts(ctx)
 	if err != nil {
@@ -186,6 +219,9 @@ func (t *tools) showBike(ctx context.Context, _ *mcp.CallToolRequest, in showBik
 		on := bikesNow(p)
 		o := bikePartOut{ID: p.ID, Type: p.Type, Name: p.Name, Brand: p.Brand, Model: p.Model, FittedOn: dateString(p.Uses[i].FittedOn),
 			Shared: slices.DeleteFunc(slices.Clone(on), func(s string) bool { return s == b.Name })}
+		if in.Numbers {
+			o.Serial = p.Serial
+		}
 		if km, err := p.Km(known.all); err == nil {
 			o.Km, o.AsOf = round(km), asOf(known.oldOf(on...))
 		}
@@ -207,13 +243,24 @@ func (t *tools) showBike(ctx context.Context, _ *mcp.CallToolRequest, in showBik
 			out.Advice = append(out.Advice, a)
 		}
 	}
+	partsCost := map[int]float64{}
+	for _, y := range maintenance.Spending(slices.DeleteFunc(maintenance.Expenses(nil, nil, parts), func(e maintenance.Expense) bool { return e.Bike != b.Name })) {
+		partsCost[y.Year] = y.Parts
+	}
 	for _, y := range maintenance.Years(b.Name, known.log, visits) {
-		o := yearOut{Year: y.Year, KmFrom: dateString(y.From), KmTo: dateString(y.To), Services: y.Services, Cost: y.Cost}
+		o := yearOut{Year: y.Year, KmFrom: dateString(y.From), KmTo: dateString(y.To), Services: y.Services, Cost: y.Cost, PartsCost: partsCost[y.Year]}
 		if y.Km != nil {
 			o.Km = round(*y.Km)
 		}
 		out.Years = append(out.Years, o)
+		delete(partsCost, y.Year)
 	}
+	for year, cost := range partsCost {
+		if year != 0 && cost > 0 {
+			out.Years = append(out.Years, yearOut{Year: year, PartsCost: cost})
+		}
+	}
+	slices.SortFunc(out.Years, func(a, b yearOut) int { return cmp.Compare(b.Year, a.Year) })
 	entries := maintenance.Diary(b.Name, visits, parts, rides)
 	limit := 20
 	if in.Limit > 0 {

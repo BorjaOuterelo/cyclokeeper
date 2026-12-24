@@ -36,7 +36,7 @@ func Export(ctx context.Context, path string, w io.Writer) (err error) {
 		return fmt.Errorf("read %s: %w", path, err)
 	}
 	sep := "{\n"
-	for _, table := range append(slices.Clone(undoable), "odometers") {
+	for _, table := range append(slices.Clone(undoable), routine...) {
 		if !slices.Contains(there, table) {
 			continue // a database that this version has not upgraded yet
 		}

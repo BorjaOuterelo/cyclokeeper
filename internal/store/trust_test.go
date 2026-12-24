@@ -44,7 +44,7 @@ func TestOdometersOfAllRecordsMustAgree(t *testing.T) {
 	}
 
 	// Nobody watches the daily readings, so a wrong service must not stop them.
-	if err := s.SaveOdometers(ctx, []OdometerChange{{Bike: "Road", On: on("2026-03-10"), Km: 1150}}); err != nil {
+	if err := s.SaveOdometers(ctx, []OdometerChange{{Bike: "Road", On: on("2026-03-10"), Km: p(1150.0)}}); err != nil {
 		t.Errorf("a reading below a service: %v", err)
 	}
 	// Nor may the contradiction, now stored, stop changes that have no part in it.

@@ -92,11 +92,12 @@ type Service struct {
 
 // Reading is the usage known right now. Nil means unknown.
 type Reading struct {
-	OdometerKm *float64 // total km on the bike
-	Hours      *float64 // riding hours since the job was last done
-	TopUpKm    *float64 // odometer at the latest top-up
-	WetKm      float64  // km ridden wet since the job was last done
-	TopUpWetKm float64  // the part of WetKm before the latest top-up
+	OdometerKm *float64   // total km on the bike
+	Hours      *float64   // riding hours since the job was last done
+	HoursUpTo  *time.Time // the day up to which Hours goes; nil is today
+	TopUpKm    *float64   // odometer at the latest top-up
+	WetKm      float64    // km ridden wet since the job was last done
+	TopUpWetKm float64    // the part of WetKm before the latest top-up
 }
 
 // Status says how urgent a job is.
@@ -232,6 +233,10 @@ func Evaluate(j Job, last *Service, r Reading, today time.Time) Result {
 		} else {
 			measure(*r.Hours, j.EveryHours, "h")
 			left := j.EveryHours - *r.Hours
+			// Like an old odometer, old hours can say that it is due but not that it is fine.
+			if r.HoursUpTo != nil && left > 0 && DaysBetween(*r.HoursUpTo, today) > 1 {
+				need("riding hours on %s since %s", j.Bike, r.HoursUpTo.Format(DateLayout))
+			}
 			res.LeftHours = &left
 		}
 	}

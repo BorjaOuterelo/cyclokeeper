@@ -7,6 +7,8 @@
 - Before a trip, call list_due with planned, and until if the user gives a day. Report then as an estimate, with what assumed says.
 - If log_service warns that the same work was already logged that day, ask the user, and delete the new one if it is the same.
 - An odometer that contradicts the log is refused, with the record it contradicts. Ask the user which one is right. If it is the new one, correct the other first, with update_service, save_odometers or correct_use.
+- Riding hours: when missing asks for them since a day, add up the moving time of the rides on that bike after that day and save it with save_odometers, in hours and hours_since. Saved hours add up, so the next time only the new ones are asked for.
+- If a bill has the price of a part, log the service first, then give its id in billed_in when you fit or update the part. Without that link the price counts twice in show_spending. If the user does not know, leave it out.
 - To empty a cost, a date or an odometer saved by mistake, name it in clear. Do not save 0.
 - If save_job answers with similar names, ask the user whether it is the same job. If so, remove the new one with remove and use the old name.
 - If the user does not know when a job was last done, save start_date and start_km on the job, such as when the bike was new. Do not invent a service.

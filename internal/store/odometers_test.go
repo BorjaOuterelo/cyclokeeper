@@ -15,20 +15,20 @@ func TestOdometers(t *testing.T) {
 	addBikes(t, s, "Gravel")
 	save := func(c ...OdometerChange) error { t.Helper(); return s.SaveOdometers(ctx, c) }
 	jan, feb, mar := on("2026-01-01"), on("2026-02-01"), on("2026-03-01")
-	if err := save(OdometerChange{Bike: "road", On: feb, Km: 200, Source: "app"}, OdometerChange{Bike: "Road", On: jan, Km: 100}, OdometerChange{Bike: "Gravel", On: jan, Km: 900}); err != nil {
+	if err := save(OdometerChange{Bike: "road", On: feb, Km: p(200.0), Source: "app"}, OdometerChange{Bike: "Road", On: jan, Km: p(100.0)}, OdometerChange{Bike: "Gravel", On: jan, Km: p(900.0)}); err != nil {
 		t.Fatal(err)
 	}
-	if err := save(OdometerChange{Bike: "Road", On: feb, Km: 210, Source: "app"}); err != nil {
+	if err := save(OdometerChange{Bike: "Road", On: feb, Km: p(210.0), Source: "app"}); err != nil {
 		t.Fatal(err)
 	}
 	for name, c := range map[string]OdometerChange{
-		"lower than before": {Bike: "Road", On: mar, Km: 150},
-		"higher than after": {Bike: "Road", On: jan, Km: 500},
-		"unknown bike":      {Bike: "Raod", On: mar, Km: 300},
-		"metres":            {Bike: "Road", On: mar, Km: 3e6},
+		"lower than before": {Bike: "Road", On: mar, Km: p(float64(150))},
+		"higher than after": {Bike: "Road", On: jan, Km: p(float64(500))},
+		"unknown bike":      {Bike: "Raod", On: mar, Km: p(float64(300))},
+		"metres":            {Bike: "Road", On: mar, Km: p(float64(3e6))},
 		"nothing to remove": {Bike: "Road", On: mar, Remove: true},
 	} {
-		if save(OdometerChange{Bike: "Gravel", On: mar, Km: 950}, c) == nil {
+		if save(OdometerChange{Bike: "Gravel", On: mar, Km: p(950.0)}, c) == nil {
 			t.Errorf("%s: accepted", name)
 		}
 	}
