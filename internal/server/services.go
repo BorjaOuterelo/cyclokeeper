@@ -220,9 +220,15 @@ type deleteServiceOut struct {
 	Deleted serviceOut `json:"deleted"`
 }
 
-func (t *tools) deleteService(ctx context.Context, _ *mcp.CallToolRequest, in deleteServiceIn) (*mcp.CallToolResult, deleteServiceOut, error) {
-	v, err := t.store.DeleteVisit(ctx, in.ID)
+func (t *tools) deleteService(ctx context.Context, req *mcp.CallToolRequest, in deleteServiceIn) (*mcp.CallToolResult, deleteServiceOut, error) {
+	v, err := t.store.Visit(ctx, in.ID)
 	if err != nil {
+		return nil, deleteServiceOut{}, err
+	}
+	if form, err := confirm(req, fmt.Sprintf("Delete this service of %s on %s? %s", v.Bike, v.DoneOn.Format(maintenance.DateLayout), v.Summary())); form != nil || err != nil {
+		return form, deleteServiceOut{}, err
+	}
+	if v, err = t.store.DeleteVisit(ctx, in.ID); err != nil {
 		return nil, deleteServiceOut{}, err
 	}
 	return nil, deleteServiceOut{Deleted: toServiceOut(v)}, nil

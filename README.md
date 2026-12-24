@@ -239,7 +239,7 @@ In an assistant that can run scheduled tasks with your connectors, schedule this
 | `update_service` | Corrects a service, or marks its advice as done |
 | `show_spending` | Adds up what the bikes cost per year |
 | `save_job` | Creates, changes, renames or pauses a job, or removes one made by mistake |
-| `delete_service` | Removes a service logged by mistake |
+| `delete_service` | Removes a service logged by mistake, after asking you if the app can show a form |
 | `show_bike` | Shows one bike: what it is like, its parts, what is due, km and costs per year, and its diary |
 | `save_bike` | Adds a bike, saves its details, renames it or retires it |
 | `list_parts` | Lists parts with their km and days, the services done on them and how long each lasted, all of them or one type. Without an odometer of today, it gives the km by the last one known |
@@ -249,8 +249,8 @@ In an assistant that can run scheduled tasks with your connectors, schedule this
 | `import_parts` | Brings in a whole parts list, a new spare for the shelf, or a part's earlier use |
 | `update_part` | Changes a part's details, set or replacement reminder |
 | `correct_use` | Corrects the dates, km or end (front or rear) of a part on a bike |
-| `merge_parts` | Joins entries that are really one part |
-| `delete_part` | Removes a part entered by mistake |
+| `merge_parts` | Joins entries that are really one part, after asking you in the same way |
+| `delete_part` | Removes a part entered by mistake, after asking you in the same way |
 | `share_parts` | Shares parts between two bikes, or a bike and a trainer |
 | `save_odometers` | Saves the total km of your bikes, today or on past days, and says what is due |
 | `list_odometers` | Lists those readings and the km of each month |
