@@ -397,6 +397,11 @@ func history(ctx context.Context, q querier, f VisitFilter) ([]maintenance.Visit
 		f.Bike, f.Bike, f.Job, f.Job, f.PartID, f.PartID, f.Limit)
 }
 
+// Visit returns one visit by its number.
+func (s *Store) Visit(ctx context.Context, id int64) (maintenance.Visit, error) {
+	return oneVisit(ctx, s.db, id)
+}
+
 func oneVisit(ctx context.Context, q querier, id int64) (maintenance.Visit, error) {
 	found, err := loadVisits(ctx, q, "WHERE v.id = ?", id)
 	if err != nil {

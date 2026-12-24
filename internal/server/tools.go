@@ -65,6 +65,7 @@ type Store interface {
 	RemoveJob(ctx context.Context, bike, name string) error
 	LogVisit(ctx context.Context, v maintenance.Visit, others maintenance.Odometers) (maintenance.Visit, error)
 	UpdateVisit(ctx context.Context, id int64, c store.VisitChange) (maintenance.Visit, error)
+	Visit(ctx context.Context, id int64) (maintenance.Visit, error)
 	DeleteVisit(ctx context.Context, id int64) (maintenance.Visit, error)
 	History(ctx context.Context, f store.VisitFilter) ([]maintenance.Visit, error)
 	JobRecords(ctx context.Context) (map[int64]store.JobRecord, error)

@@ -646,7 +646,18 @@ type mergePartsIn struct {
 	Job   string  `json:"job,omitempty" jsonschema:"if each entry marked one time a job was done, such as Wax chain: that job, logged on the day each entry was fitted"`
 }
 
-func (t *tools) mergeParts(ctx context.Context, _ *mcp.CallToolRequest, in mergePartsIn) (*mcp.CallToolResult, partOut, error) {
+func (t *tools) mergeParts(ctx context.Context, req *mcp.CallToolRequest, in mergePartsIn) (*mcp.CallToolResult, partOut, error) {
+	others, err := t.losing(ctx, in.Parts...)
+	if err != nil {
+		return nil, partOut{}, err
+	}
+	into, err := t.losing(ctx, in.Into)
+	if err != nil {
+		return nil, partOut{}, err
+	}
+	if form, err := confirm(req, fmt.Sprintf("Join %s into %s? They become one part: their history moves to it, and their own numbers and names go.", others, into)); form != nil || err != nil {
+		return form, partOut{}, err
+	}
 	p, err := t.store.MergeParts(ctx, in.Into, in.Parts, in.Job)
 	return nil, t.toPartOut(p, nil), err
 }
@@ -659,7 +670,14 @@ type deletePartOut struct {
 	Deleted partOut `json:"deleted"`
 }
 
-func (t *tools) deletePart(ctx context.Context, _ *mcp.CallToolRequest, in deletePartIn) (*mcp.CallToolResult, deletePartOut, error) {
+func (t *tools) deletePart(ctx context.Context, req *mcp.CallToolRequest, in deletePartIn) (*mcp.CallToolResult, deletePartOut, error) {
+	what, err := t.losing(ctx, in.PartID)
+	if err != nil {
+		return nil, deletePartOut{}, err
+	}
+	if form, err := confirm(req, fmt.Sprintf("Delete %s? Its history goes with it. Services with a cost or a note stay, without the part.", what)); form != nil || err != nil {
+		return form, deletePartOut{}, err
+	}
 	p, err := t.store.DeletePart(ctx, in.PartID)
 	return nil, deletePartOut{Deleted: t.toPartOut(p, nil)}, err
 }
