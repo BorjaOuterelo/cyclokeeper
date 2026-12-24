@@ -312,3 +312,39 @@ func TestMissingPartKmSayWhereToGetThem(t *testing.T) {
 		t.Errorf("both readings: %+v", got)
 	}
 }
+
+func TestSpares(t *testing.T) {
+	srv, _ := start(t)
+	c := connect(t, srv.URL)
+	c.must("add_bike", obj{"name": "Road"}, nil)
+	c.must("save_job", obj{"bike": "Road", "job": "Wax chain", "every_km": 300, "part_type": "Chain"}, nil)
+	c.must("fit_part", obj{"bike": "Road", "type": "Chain", "odometer_km": 0, "date_unknown": true, "replace_after_km": 1000}, nil)
+	var added listPartsOut
+	c.must("import_parts", obj{"bike": "Road", "parts": []obj{{"type": "Chain", "spare": true, "brand": "Acme", "price": 30}}}, &added)
+	if len(added.Parts) != 1 || added.Parts[0].Where != "shelf" || added.Parts[0].ForBike != "Road" {
+		t.Fatalf("added = %+v", added.Parts)
+	}
+	var due listDueOut
+	c.must("list_due", obj{"odometers": []obj{{"bike": "Road", "km": 1200}}}, &due)
+	if j := jobNamed(t, due.Jobs, "Wax chain"); len(j.Spares) != 1 || !strings.Contains(j.Spares[0], "new") {
+		t.Errorf("waxing = %+v", j)
+	}
+	if j := jobNamed(t, due.Jobs, "Replace chain"); len(j.Spares) != 1 || j.Spares[0] != "Chain #2 (Acme) is on the shelf, new" {
+		t.Errorf("replacement = %+v", j)
+	}
+	c.refused("import_parts", obj{"bike": "Road", "parts": []obj{{"type": "Chain", "distance_km": 5, "current": true}}}, "odometer_km")
+	c.refused("import_parts", obj{"bike": "Road", "parts": []obj{{"type": "Chain"}}}, "distance_km")
+	c.must("import_parts", obj{"bike": "Road", "parts": []obj{{"type": "Chain", "distance_km": 5}}}, nil) // a past one needs no odometer
+
+	c.must("fit_part", obj{"bike": "Road", "type": "Other", "name": "Bell", "odometer_km": 10}, nil)
+	var h historyOut
+	c.must("get_history", obj{"job": "bell"}, &h)
+	if len(h.PartChanges) != 1 || h.PartChanges[0].Part != "Bell #4" {
+		t.Errorf("history of the bell = %+v", h)
+	}
+	var list listPartsOut
+	c.must("list_parts", obj{"type": "bell"}, &list)
+	if len(list.Parts) != 1 {
+		t.Errorf("the bell = %+v", list.Parts)
+	}
+}

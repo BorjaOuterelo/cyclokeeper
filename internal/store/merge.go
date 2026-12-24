@@ -106,6 +106,13 @@ func combine(parts []maintenance.Part) (maintenance.Part, error) {
 	if onBike > 1 {
 		return m, errors.New("two of these parts are on a bike now, so they cannot be the same one")
 	}
+	same := slices.Clone(parts)
+	for i := range same {
+		same[i].Name = m.Name // two entries of one part may be called differently
+	}
+	if found := maintenance.Overlaps(same); m.Type == maintenance.Other && len(found) > 0 {
+		return m, fmt.Errorf("%s; correct the dates and km with correct_use first", found[0])
+	}
 	if found := maintenance.Overlaps(parts); len(found) > 0 {
 		return m, fmt.Errorf("%s; correct the dates and km with correct_use first", found[0])
 	}

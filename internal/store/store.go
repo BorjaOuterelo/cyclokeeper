@@ -212,6 +212,18 @@ ALTER TABLE bikes ADD COLUMN bought_on TEXT;
 ALTER TABLE bikes ADD COLUMN price REAL;
 ALTER TABLE bikes ADD COLUMN seller TEXT NOT NULL DEFAULT '';
 ALTER TABLE bikes ADD COLUMN notes TEXT NOT NULL DEFAULT '';
+`, `
+-- A new spare was on no bike yet, but was bought for one.
+ALTER TABLE parts ADD COLUMN for_bike_id INTEGER REFERENCES bikes(id);
+-- A fork could be entered under two types. If a bike has one of each, the second
+-- stays apart, by its name.
+UPDATE parts SET type = 'Other', name = iif(name = '', 'Front Shock', name) WHERE type = 'Front Shock' AND EXISTS (
+	SELECT 1 FROM part_uses mine JOIN part_uses u ON u.bike_id = mine.bike_id JOIN parts p ON p.id = u.part_id
+	WHERE mine.part_id = parts.id AND mine.distance_km IS NULL AND u.distance_km IS NULL AND p.type = 'Fork');
+UPDATE parts SET type = 'Fork' WHERE type = 'Front Shock';
+UPDATE jobs SET part_type = 'Fork' WHERE part_type = 'Front Shock';
+UPDATE OR IGNORE shares SET part_type = 'Fork' WHERE part_type = 'Front Shock';
+DELETE FROM shares WHERE part_type = 'Front Shock';
 `}
 
 // Store is safe for concurrent use.
@@ -461,6 +473,9 @@ func (s *Store) SaveJob(ctx context.Context, c JobChange) (SavedJob, error) {
 		if j.PartType != "" {
 			if j.PartType, err = maintenance.ParsePartType(j.PartType); err != nil {
 				return err
+			}
+			if j.PartType == maintenance.Other {
+				return errNotOther
 			}
 			if err := refuseBorrowed(ctx, tx, bike, j.PartType); err != nil {
 				return err

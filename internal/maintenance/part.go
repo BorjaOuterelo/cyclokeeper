@@ -9,27 +9,6 @@ import (
 	"time"
 )
 
-// PartTypes are the kinds of part that can be tracked. A bike holds one part of each type at a time.
-var PartTypes = []string{
-	"Bottom Bracket", "Cassette", "Chain", "Chainrings", "Crankset", "Fork", "Frame",
-	"Front Brake", "Front Brake Cable", "Front Brake Lever", "Front Brake Pads", "Front Brake Rotor",
-	"Front Derailleur", "Front Shifter Cable", "Front Shock", "Front Tire", "Front Wheel",
-	"Handlebar", "Headset", "Pedals",
-	"Rear Brake", "Rear Brake Cable", "Rear Brake Lever", "Rear Brake Pads", "Rear Brake Rotor",
-	"Rear Derailleur", "Rear Shifter Cable", "Rear Shock", "Rear Tire", "Rear Wheel",
-	"Saddle", "Seatpost", "Shift Levers", "Stem",
-}
-
-// ParsePartType returns the official spelling of a part type.
-func ParsePartType(s string) (string, error) {
-	want := strings.ReplaceAll(strings.ToLower(strings.TrimSpace(s)), "tyre", "tire")
-	i := slices.IndexFunc(PartTypes, func(t string) bool { return strings.ToLower(t) == want })
-	if i < 0 {
-		return "", fmt.Errorf("unknown part type %q; use one of: %s", s, strings.Join(PartTypes, ", "))
-	}
-	return PartTypes[i], nil
-}
-
 // Reasons are why a part came off.
 var Reasons = []string{"worn", "damaged", "swapped", "upgraded", "sold", "other"}
 
@@ -72,13 +51,17 @@ type Part struct {
 	Seller    string // where it was bought
 	Set       string // parts with the same set name are swapped together
 	Retired   bool
-	Uses      []Use // oldest first
+	ForBike   string // the bike that a new spare was bought for; empty is any
+	Uses      []Use  // oldest first
 }
 
 // Validate reports whether the part's own details make sense.
 func (p Part) Validate() error {
 	if !(p.WeightKg >= 0 && p.ReplaceKm >= 0) || (p.Price != nil && !(*p.Price >= 0)) { // also catches NaN
 		return errors.New("weight, price and replacement distance cannot be negative")
+	}
+	if p.Type == Other && strings.TrimSpace(p.Name) == "" {
+		return errors.New("a part of type Other needs a name that says what it is, such as Bell")
 	}
 	return nil
 }
@@ -329,11 +312,35 @@ func Lasted(services []PartService) []float64 {
 	return out
 }
 
+// SpareFor says if a part waits on the shelf for a bike: one that was on it
+// before, or a new one that was not bought for another.
+func (p Part) SpareFor(bike string) bool {
+	if _, fitted := p.Fitted(); fitted || p.Retired {
+		return false
+	}
+	if len(p.Uses) == 0 {
+		return p.ForBike == "" || p.ForBike == bike
+	}
+	return slices.ContainsFunc(p.Uses, func(u Use) bool { return u.Bike == bike })
+}
+
+// OnShelf describes a spare.
+func (p Part) OnShelf() string {
+	if len(p.Uses) == 0 {
+		return p.Label() + " is on the shelf, new"
+	}
+	return fmt.Sprintf("%s is on the shelf, with %.0f km", p.Label(), p.FinishedKm())
+}
+
 // Spare says whether a part waiting on the shelf is ready to go on, as far as a
 // job is concerned: a chain is ready if it was waxed after its last ride, and a
 // tyre if its sealant is not too old.
 func Spare(j Job, p Part, last *PartService, today time.Time) string {
 	label := p.Label()
+	if last == nil && len(p.Uses) == 0 {
+		// A chain from the factory is not waxed yet.
+		return fmt.Sprintf("%s; %q was never logged on it", p.OnShelf(), j.Name)
+	}
 	if j.EveryDays > 0 {
 		if last == nil {
 			return fmt.Sprintf("%s is on the shelf but not ready: %q was never logged on it", label, j.Name)

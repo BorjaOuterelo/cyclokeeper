@@ -364,7 +364,7 @@ func (t *tools) register(s *mcp.Server) {
 	addTool(s, &mcp.Tool{Name: "remove_part", Title: "Take a part off", Annotations: put,
 		Description: "Take a part off its bike without fitting another."}, t.removePart)
 	addTool(s, &mcp.Tool{Name: "import_parts", Title: "Import a parts list", Annotations: add,
-		Description: "Bring in a whole parts list for one bike, current and past parts together. If one line is wrong, nothing is imported."}, t.importParts)
+		Description: "Add parts to one bike: a whole list, current and past ones together, or a new spare for the shelf. If one line is wrong, nothing is imported."}, t.importParts)
 	addTool(s, &mcp.Tool{Name: "add_past_part", Title: "Add a past part", Annotations: add,
 		Description: "Record one finished stretch of a part on a bike. Give part_id to add it to a part already listed."}, t.addPastPart)
 	addTool(s, &mcp.Tool{Name: "update_part", Title: "Change a part", Annotations: edit,

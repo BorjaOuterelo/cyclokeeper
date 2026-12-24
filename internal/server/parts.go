@@ -70,6 +70,7 @@ type partOut struct {
 	Brand          string           `json:"brand,omitempty"`
 	Model          string           `json:"model,omitempty"`
 	Where          string           `json:"where" jsonschema:"the bike it is on, shelf or retired"`
+	ForBike        string           `json:"for_bike,omitempty" jsonschema:"for a new spare: the bike it was bought for"`
 	TotalKm        *float64         `json:"total_km,omitempty" jsonschema:"missing if a bike it is used on has no odometer of today"`
 	Days           *int             `json:"days,omitempty" jsonschema:"days in use, all stretches together; missing if a date is unknown"`
 	Missing        []string         `json:"missing,omitempty" jsonschema:"what total_km still needs"`
@@ -92,6 +93,9 @@ func (t *tools) toPartOut(p maintenance.Part, odometers maintenance.Odometers) p
 		out.Where = u.Bike
 	} else if p.Retired {
 		out.Where = "retired"
+	}
+	if len(p.Uses) == 0 {
+		out.ForBike = p.ForBike
 	}
 	if km, err := p.Km(odometers); err == nil {
 		out.TotalKm = round(km)
@@ -121,7 +125,7 @@ func dateString(t *time.Time) string {
 
 type listPartsIn struct {
 	Bike           string       `json:"bike,omitempty" jsonschema:"only parts that are or were on this bike"`
-	Type           string       `json:"type,omitempty" jsonschema:"only this type, such as Chain or Rear Tire, or tyres for both; the answer then also says how long past ones lasted"`
+	Type           string       `json:"type,omitempty" jsonschema:"only this type, such as Chain or Rear Tire, or tyres for both, or the name of an Other part; the answer then also says how long past ones lasted"`
 	Odometers      []odometerIn `json:"odometers,omitempty" jsonschema:"current total km of a bike, if it is not saved with save_odometers"`
 	IncludeRetired bool         `json:"include_retired,omitempty" jsonschema:"also list retired parts"`
 }
@@ -182,15 +186,14 @@ func (t *tools) listParts(ctx context.Context, _ *mcp.CallToolRequest, in listPa
 			return nil, out, err
 		}
 	}
-	types := maintenance.PartTypes
-	if in.Type != "" {
-		if types, err = maintenance.PartTypesLike(in.Type); err != nil {
-			return nil, out, err
-		}
-	}
 	parts, err := t.store.Parts(ctx)
 	if err != nil {
 		return nil, out, err
+	}
+	if in.Type != "" {
+		if parts, err = maintenance.PartsLike(parts, in.Type); err != nil {
+			return nil, out, err
+		}
 	}
 	services, err := t.store.PartWork(ctx)
 	if err != nil {
@@ -202,8 +205,7 @@ func (t *tools) listParts(ctx context.Context, _ *mcp.CallToolRequest, in listPa
 	}
 	odometers := known.current
 	parts = slices.DeleteFunc(parts, func(p maintenance.Part) bool {
-		here := in.Bike == "" || slices.ContainsFunc(p.Uses, func(u maintenance.Use) bool { return key(u.Bike) == key(in.Bike) })
-		return !here || !slices.Contains(types, p.Type)
+		return in.Bike != "" && key(p.ForBike) != key(in.Bike) && !slices.ContainsFunc(p.Uses, func(u maintenance.Use) bool { return key(u.Bike) == key(in.Bike) })
 	})
 	if in.Type != "" || in.IncludeRetired {
 		for _, l := range maintenance.Lives(parts) {
@@ -330,7 +332,7 @@ type fitPartIn struct {
 	Others       []odometerIn `json:"other_odometers,omitempty" jsonschema:"total km at that moment of the bikes that share this type of part, as list_jobs shows, and of the bike the part comes from if it moves"`
 	PartID       int64        `json:"part_id,omitempty" jsonschema:"a part from list_parts, on the shelf or on another bike; omit for a new part"`
 	SameAs       int64        `json:"same_as,omitempty" jsonschema:"for a new part just like another: that part's id, to copy its type, brand, model, weight and reminder"`
-	Type         string       `json:"type,omitempty" jsonschema:"for a new part, such as Chain, Cassette, Front Tire or Rear Brake Pads"`
+	Type         string       `json:"type,omitempty" jsonschema:"for a new part, such as Chain, Cassette, Front Tire or Rear Brake Pads; if there is no such type, Other with a name that says what it is"`
 	Date         string       `json:"date,omitempty" jsonschema:"day it was fitted, YYYY-MM-DD; today if omitted"`
 	DateUnknown  bool         `json:"date_unknown,omitempty" jsonschema:"true if it was there from the beginning or nobody knows"`
 	KeepPrevious bool         `json:"keep_previous,omitempty" jsonschema:"true to shelve the part it replaces for later use; otherwise that part is retired"`
@@ -468,19 +470,20 @@ func (t *tools) addPastPart(ctx context.Context, _ *mcp.CallToolRequest, in addP
 }
 
 type importLineIn struct {
-	Type       string  `json:"type" jsonschema:"such as Chain or Front Tire"`
-	DistanceKm float64 `json:"distance_km" jsonschema:"km the part has done on this bike"`
-	Current    bool    `json:"current,omitempty" jsonschema:"true if it is on the bike now"`
-	Keep       bool    `json:"keep,omitempty" jsonschema:"for a past part: true if it is on the shelf for later use; otherwise it is retired"`
-	FittedOn   string  `json:"fitted_on,omitempty" jsonschema:"YYYY-MM-DD; omit if unknown"`
-	RemovedOn  string  `json:"removed_on,omitempty" jsonschema:"for a past part, YYYY-MM-DD; omit if unknown"`
-	Reason     reason  `json:"reason,omitempty" jsonschema:"for a past part, why it came off; empty if unknown"`
+	Type       string   `json:"type" jsonschema:"such as Chain or Front Tire, or Other with a name"`
+	DistanceKm *float64 `json:"distance_km,omitempty" jsonschema:"km the part has done on this bike; required unless spare"`
+	Spare      bool     `json:"spare,omitempty" jsonschema:"true for a new part on the shelf that was never on a bike"`
+	Current    bool     `json:"current,omitempty" jsonschema:"true if it is on the bike now"`
+	Keep       bool     `json:"keep,omitempty" jsonschema:"for a past part: true if it is on the shelf for later use; otherwise it is retired"`
+	FittedOn   string   `json:"fitted_on,omitempty" jsonschema:"YYYY-MM-DD; omit if unknown"`
+	RemovedOn  string   `json:"removed_on,omitempty" jsonschema:"for a past part, YYYY-MM-DD; omit if unknown"`
+	Reason     reason   `json:"reason,omitempty" jsonschema:"for a past part, why it came off; empty if unknown"`
 	partDetails
 }
 
 type importPartsIn struct {
 	Bike       string         `json:"bike" jsonschema:"bike name from list_jobs"`
-	OdometerKm float64        `json:"odometer_km" jsonschema:"total km on the bike now, when these distances were read"`
+	OdometerKm *float64       `json:"odometer_km,omitempty" jsonschema:"total km on the bike now, when these distances were read; required if a part is on the bike now"`
 	Others     []odometerIn   `json:"other_odometers,omitempty" jsonschema:"current total km of the bikes that share parts with this one, as list_jobs shows"`
 	Parts      []importLineIn `json:"parts"`
 }
@@ -492,12 +495,17 @@ func (t *tools) importParts(ctx context.Context, _ *mcp.CallToolRequest, in impo
 	}
 	var list []store.ImportedPart
 	for i, l := range in.Parts {
-		if l.Current && l.Keep {
+		switch {
+		case l.Current && l.Keep:
 			return nil, listPartsOut{}, fmt.Errorf("line %d: a part is on the bike or on the shelf, not both", i+1)
+		case l.Current && in.OdometerKm == nil:
+			return nil, listPartsOut{}, fmt.Errorf("line %d is on the bike now, so give odometer_km", i+1)
+		case l.DistanceKm == nil && !l.Spare:
+			return nil, listPartsOut{}, fmt.Errorf("line %d needs distance_km, or spare if it is new and was never on a bike", i+1)
 		}
-		p := store.ImportedPart{Current: l.Current, PastUse: store.PastUse{
-			Part: store.PartRef{Type: l.Type, PartChange: l.change()}, DistanceKm: l.DistanceKm, Reason: string(l.Reason)}}
-		retired := !l.Current && !l.Keep
+		p := store.ImportedPart{Current: l.Current, Spare: l.Spare, PastUse: store.PastUse{
+			Part: store.PartRef{Type: l.Type, PartChange: l.change()}, DistanceKm: deref(l.DistanceKm), Reason: string(l.Reason)}}
+		retired := !l.Current && !l.Keep && !l.Spare
 		p.Part.Retired = &retired
 		if p.FittedOn, err = t.optionalDate(l.FittedOn); err != nil {
 			return nil, listPartsOut{}, fmt.Errorf("line %d: %w", i+1, err)
@@ -507,11 +515,13 @@ func (t *tools) importParts(ctx context.Context, _ *mcp.CallToolRequest, in impo
 		}
 		list = append(list, p)
 	}
-	parts, err := t.store.ImportParts(ctx, in.Bike, in.OdometerKm, others, list)
+	parts, err := t.store.ImportParts(ctx, in.Bike, deref(in.OdometerKm), others, list)
 	if err != nil {
 		return nil, listPartsOut{}, err
 	}
-	others.Set(in.Bike, in.OdometerKm)
+	if in.OdometerKm != nil {
+		others.Set(in.Bike, *in.OdometerKm)
+	}
 	var ids []int64
 	for _, p := range parts {
 		ids = append(ids, p.ID)

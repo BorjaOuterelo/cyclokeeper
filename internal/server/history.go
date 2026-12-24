@@ -87,11 +87,13 @@ func (t *tools) history(ctx context.Context, _ *mcp.CallToolRequest, in historyI
 		return nil, out, err
 	}
 	pick := func(w maintenance.Work) bool { return key(w.Job) == key(name) }
-	types, noType := maintenance.PartTypesLike(name)
+	parts, err := t.store.Parts(ctx)
+	if err != nil {
+		return nil, out, err
+	}
+	meant, noType := maintenance.PartsLike(parts, name) // noType: this is no kind of part
 	if noType == nil {
-		if out.PartChanges, err = t.partChanges(ctx, types, in, known); err != nil {
-			return nil, out, err
-		}
+		out.PartChanges = t.partChanges(meant, in, known)
 		out.PartChanges = out.PartChanges[:min(limit, len(out.PartChanges))]
 	}
 	if name != "" && !isJob {
@@ -108,7 +110,7 @@ func (t *tools) history(ctx context.Context, _ *mcp.CallToolRequest, in historyI
 		case noType != nil && len(visits) == 0:
 			return nil, out, nothingCalled(name, in.Bike, jobs, all)
 		case noType == nil && len(out.PartChanges) == 0:
-			notes = append(notes, fmt.Sprintf("no %s was ever recorded here", strings.ToLower(strings.Join(types, " or "))))
+			notes = append(notes, fmt.Sprintf("no %s was ever recorded here", strings.ToLower(name)))
 		}
 		if noType == nil && len(similar) > 0 {
 			notes = append(notes, "jobs with a similar name, which can be asked for too: "+strings.Join(similar, ", "))
@@ -119,9 +121,7 @@ func (t *tools) history(ctx context.Context, _ *mcp.CallToolRequest, in historyI
 		out.Note = fmt.Sprintf("the job %q exists, but was never logged here", name)
 	}
 	if name != "" {
-		if out.Summary, err = t.recaps(ctx, visits, pick, known); err != nil {
-			return nil, out, err
-		}
+		out.Summary = t.recaps(visits, pick, parts, known)
 	}
 	if len(visits) > limit {
 		out.More, visits = len(visits)-limit, visits[:limit]
@@ -164,11 +164,7 @@ func nothingCalled(name, bike string, jobs []maintenance.Job, visits []maintenan
 		name, store.ErrNotFound, list(slices.Compact(names)), list(titles))
 }
 
-func (t *tools) recaps(ctx context.Context, visits []maintenance.Visit, pick func(maintenance.Work) bool, known knownOdometers) ([]recapOut, error) {
-	parts, err := t.store.Parts(ctx)
-	if err != nil {
-		return nil, err
-	}
+func (t *tools) recaps(visits []maintenance.Visit, pick func(maintenance.Work) bool, parts []maintenance.Part, known knownOdometers) []recapOut {
 	var out []recapOut
 	for _, r := range maintenance.Recaps(visits, pick) {
 		o := recapOut{Bike: r.Bike, What: r.What, Part: r.Part, Times: r.Times, Last: dateString(&r.Last),
@@ -190,19 +186,15 @@ func (t *tools) recaps(ctx context.Context, visits []maintenance.Visit, pick fun
 		}
 		out = append(out, o)
 	}
-	return out, nil
+	return out
 }
 
-// partChanges lists each stretch of the parts of some types on a bike.
-func (t *tools) partChanges(ctx context.Context, types []string, in historyIn, known knownOdometers) ([]partChangeOut, error) {
-	parts, err := t.store.Parts(ctx)
-	if err != nil {
-		return nil, err
-	}
+// partChanges lists each stretch of some parts on a bike.
+func (t *tools) partChanges(parts []maintenance.Part, in historyIn, known knownOdometers) []partChangeOut {
 	today := t.now()
 	var out []partChangeOut
 	for _, p := range parts {
-		if !slices.Contains(types, p.Type) || (in.PartID != 0 && p.ID != in.PartID) {
+		if in.PartID != 0 && p.ID != in.PartID {
 			continue
 		}
 		for _, u := range p.Uses {
@@ -229,7 +221,7 @@ func (t *tools) partChanges(ctx context.Context, types []string, in historyIn, k
 		}
 		return strings.Compare(day(b), day(a))
 	})
-	return out, nil
+	return out
 }
 
 // daysOf is how long a part was in use up to a day, or nil if that is unknown.
