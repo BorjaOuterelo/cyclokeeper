@@ -181,6 +181,8 @@ What is no service, part or ride goes in the diary too, with its cost and a poin
 
 A crash also opens to-dos to check the bike and the helmet. And when you sell a bike, or need a claim or a workshop, ask for a summary of it: what it is, its km and parts, and who did which work when. Prices and frame numbers stay out unless you ask for them.
 
+In apps that support [MCP Apps](https://modelcontextprotocol.io/extensions/apps/overview), "show me the gravel bike" opens a small page in the chat with what is due, the parts and the diary. Other apps answer in words.
+
 ### Measurements and limits
 
 Note what you measure or set, such as chain wear, tyre pressure, sag or saddle height. You can then ask how it changed, or what it was before the last bike fit:
@@ -240,7 +242,7 @@ In an assistant that can run scheduled tasks with your connectors, schedule this
 | `show_spending` | Adds up what the bikes cost per year |
 | `save_job` | Creates, changes, renames or pauses a job, or removes one made by mistake |
 | `delete_service` | Removes a service logged by mistake, after asking you if the app can show a form |
-| `show_bike` | Shows one bike: what it is like, its parts, what is due, km and costs per year, and its diary |
+| `show_bike` | Shows one bike: what it is like, its parts, what is due, km and costs per year, and its diary; as a page, if the app can show one |
 | `save_bike` | Adds a bike, saves its details, renames it or retires it |
 | `list_parts` | Lists parts with their km and days, the services done on them and how long each lasted, all of them or one type. Without an odometer of today, it gives the km by the last one known |
 | `fit_part` | Puts a part on, taking off the one it replaces, or moves it between front and rear |

@@ -385,7 +385,7 @@ func (t *tools) register(s *mcp.Server) {
 		Description: "Delete one service logged by mistake, with all its work."}, t.deleteService)
 	addTool(s, &mcp.Tool{Name: "save_bike", Title: "Save a bike", Annotations: edit,
 		Description: "Save what a bike is like (kind, brand, model, size, weight, price, frame number, warranty, notes), rename it, retire it, note its sale, or bring it back. With new it adds a bike. Omitted fields keep their value."}, t.saveBike)
-	addTool(s, &mcp.Tool{Name: "show_bike", Title: "Show a bike", Annotations: read,
+	addTool(s, &mcp.Tool{Name: "show_bike", Title: "Show a bike", Annotations: read, Meta: hasBikePage,
 		Description: "Show everything about one bike: what it is like, its odometer, the parts on it with their km, what is due or to do, km and costs per year, and its diary of services, part changes, noted rides and the user's own entries."}, t.showBike)
 	addTool(s, &mcp.Tool{Name: "show_spending", Title: "Show spending", Annotations: read,
 		Description: "Add up what bikes cost per year: services, parts and other costs, each amount once, with whole bikes and sales apart. Give a year to see each amount."}, t.showSpending)

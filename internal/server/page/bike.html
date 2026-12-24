@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bike</title>
+<style>
+/* The app gives its own values for these, so that the page looks like part of it. */
+:root {
+  color-scheme: light dark;
+  --color-background-primary: light-dark(#ffffff, #30302e);
+  --color-background-secondary: light-dark(#f5f4ed, #262624);
+  --color-background-danger: light-dark(#f7ecec, #602a28);
+  --color-background-warning: light-dark(#f6eedf, #483a0f);
+  --color-text-primary: light-dark(#141413, #faf9f5);
+  --color-text-secondary: light-dark(#3d3d3a, #c2c0b6);
+  --color-text-tertiary: light-dark(#73726c, #9c9a92);
+  --color-text-danger: light-dark(#7f2c28, #ee8884);
+  --color-text-warning: light-dark(#5a4815, #d1a041);
+  --color-text-info: light-dark(#3266ad, #80aadd);
+  --color-border-tertiary: light-dark(#1f1e1d26, #dedcd126);
+  --font-sans: system-ui, sans-serif;
+}
+* { box-sizing: border-box; }
+body { margin: 0; padding: 16px; background: var(--color-background-primary); color: var(--color-text-primary); font: 14px/1.45 var(--font-sans); overflow-wrap: anywhere; }
+h1, h2, p, ul { margin: 0; padding: 0; }
+h1 { font-size: 20px; line-height: 1.25; font-weight: 600; }
+h2 { font-size: 14px; font-weight: 600; margin-top: 20px; }
+ul { list-style: none; }
+header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 2px 16px; }
+.small { color: var(--color-text-tertiary); font-size: 12px; }
+.plain { color: var(--color-text-secondary); }
+.figure { font-variant-numeric: tabular-nums; }
+li { padding: 10px 0; border-bottom: 1px solid var(--color-border-tertiary); }
+li:last-child { border-bottom: 0; }
+.line { display: flex; justify-content: space-between; align-items: baseline; gap: 4px 12px; }
+.line > :first-child { min-width: 0; }
+.line > :last-child { flex: none; text-align: right; }
+.state { font-size: 12px; font-weight: 600; padding: 1px 8px; border-radius: 999px; background: var(--color-background-secondary); color: var(--color-text-secondary); }
+.due .state { background: var(--color-background-danger); color: var(--color-text-danger); }
+.soon .state, .ask .state { background: var(--color-background-warning); color: var(--color-text-warning); }
+.warning { margin-top: 12px; padding: 8px 12px; border-radius: 8px; background: var(--color-background-warning); color: var(--color-text-warning); }
+.meter { height: 6px; margin: 6px 0 4px; border-radius: 3px; overflow: hidden; background: color-mix(in srgb, var(--fill) 20%, transparent); --fill: var(--color-text-info); }
+.due .meter { --fill: var(--color-text-danger); }
+.soon .meter { --fill: var(--color-text-warning); }
+.meter i { display: block; height: 100%; min-width: 2px; border-radius: 0 3px 3px 0; background: var(--fill); }
+details { border-top: 1px solid var(--color-border-tertiary); }
+#more { margin-top: 12px; }
+summary { min-height: 44px; display: flex; align-items: center; justify-content: space-between; cursor: pointer; font-weight: 600; list-style: none; }
+summary::-webkit-details-marker { display: none; }
+summary::after { content: "+"; font-weight: 400; font-size: 18px; color: var(--color-text-tertiary); }
+details[open] > summary::after { content: "\2212"; }
+summary:focus-visible { outline: 2px solid var(--color-text-info); outline-offset: 2px; border-radius: 4px; }
+summary .small { margin: 0 auto 0 8px; font-weight: 400; }
+.bones div { height: 14px; margin: 12px 0; border-radius: 4px; background: var(--color-background-secondary); }
+@media (forced-colors: active) { .meter { border: 1px solid; } .meter i { background: Highlight; } }
+</style>
+</head>
+<body>
+<main id="page" aria-live="polite"><div class="bones" aria-label="Loading"><div style="width:40%"></div><div></div><div></div><div style="width:70%"></div></div></main>
+<script>
+"use strict";
+// What is in the log can come from a bill or a web page, so it is only ever put
+// on the page as text.
+let locale;
+const el = (tag, cls, ...inside) => {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  e.append(...inside.filter((x) => x !== undefined && x !== null && x !== ""));
+  return e;
+};
+const num = (n) => { try { return n.toLocaleString(locale, { maximumFractionDigits: 2 }); } catch { return String(n); } };
+const km = (n) => num(Math.round(n)) + " km";
+const day = (s) => {
+  try { return new Date(s + "T00:00:00Z").toLocaleDateString(locale, { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }); } catch { return s; }
+};
+const join = (...parts) => parts.filter(Boolean).join(" · ");
+const line = (left, right) => el("div", "line", left, right);
+
+const states = { due: ["due", "Due"], soon: ["soon", "Soon"], needs_reading: ["ask", "Needs a reading"], never_logged: ["ask", "Never logged"], ok: ["", "OK"], open: ["", "Open"] };
+const state = (s) => states[s] || ["", s];
+
+function meter(part) {
+  const bar = el("div", "meter", el("i"));
+  bar.setAttribute("aria-hidden", "true"); // the text beside it says the same
+  bar.firstChild.style.width = Math.max(0, Math.min(100, part * 100)) + "%";
+  return bar;
+}
+
+// usage has texts such as "250 of 300 km". The fullest one is what counts.
+function used(usage) {
+  let most = -1;
+  for (const u of usage || []) {
+    const m = /^([\d.]+) of ([\d.]+) /.exec(u);
+    if (m && Number(m[2]) > 0) most = Math.max(most, Number(m[1]) / Number(m[2]));
+  }
+  return most;
+}
+
+function job(j) {
+  const [cls, label] = state(j.status);
+  const li = el("li", cls, line(el("span", "", j.job), el("span", "state", label)));
+  const share = used(j.usage);
+  if (share >= 0) li.append(meter(share));
+  li.append(el("div", "small figure", join(j.part, ...(j.usage || []), j.status !== "due" && j.next && "next: " + j.next, j.as_of && "km of " + day(j.as_of))));
+  for (const text of j.missing || []) li.append(el("div", "small", "Needs: " + text));
+  return li;
+}
+
+function todo(t) {
+  const [cls, label] = state(t.status);
+  return el("li", cls, line(el("span", "", t.what), el("span", "state", label)),
+    el("div", "small figure", join(t.buy && "to buy", t.part, t.due_date && day(t.due_date), t.due_km && "at " + km(t.due_km))));
+}
+
+function section(title, note, items) {
+  if (!items.length) return "";
+  return el("details", "", el("summary", "", title, el("span", "small", note)), el("ul", "", ...items));
+}
+
+function show(d) {
+  const b = d.bike;
+  const title = el("div", "", el("h1", "", b.name), el("p", "small", join([b.year || "", b.brand, b.model].filter(Boolean).join(" "), b.kind, b.size && "size " + b.size, b.retired && "retired")));
+  const odometer = d.odometer_km === undefined ? "" : el("div", "figure", el("strong", "", km(d.odometer_km)), " ", el("span", "small", d.odometer_date && "on " + day(d.odometer_date)));
+  const page = [el("header", "", title, odometer)];
+  for (const w of d.warnings || []) page.push(el("p", "warning", w));
+  if (d.jobs.length) page.push(el("h2", "", "Maintenance"), el("ul", "", ...d.jobs.map(job)));
+  if (d.todos) page.push(el("h2", "", "To do"), el("ul", "", ...d.todos.map(todo)));
+
+  const longest = Math.max(1, ...(d.years || []).map((y) => y.km || 0));
+  page.push(el("div", "",
+    section("Parts", String(d.parts.length), d.parts.map((p) => el("li", "",
+      line(el("span", "", p.type + " #" + p.id), el("span", "figure", p.km === undefined ? "" : km(p.km))),
+      el("div", "small", join(p.name, [p.brand, p.model].filter(Boolean).join(" "), p.fitted_on && "since " + day(p.fitted_on), p.shared_with && "shared with " + p.shared_with.join(", ")))))),
+    section("Measured and set", "latest", (d.measurements || []).map((m) => el("li", "",
+      line(el("span", "", m.what), el("span", "figure", num(m.value) + (m.unit ? " " + m.unit : ""))), el("div", "small", join(m.part, day(m.date)))))),
+    section("Year by year", "", (d.years || []).map((y) => {
+      const cost = (y.service_cost || 0) + (y.parts_cost || 0) + (y.other_cost || 0);
+      const li = el("li", "", line(el("span", "", String(y.year)), el("span", "figure", y.km === undefined ? "" : km(y.km))));
+      if (y.km !== undefined) li.append(meter(y.km / longest));
+      li.append(el("div", "small figure", join(y.services && y.services + (y.services === 1 ? " service" : " services"), cost && "spent " + num(cost), y.km_from && "km from " + day(y.km_from) + " to " + day(y.km_to))));
+      return li;
+    })),
+    section("Diary", d.more ? "latest " + d.diary.length + " of " + (d.diary.length + d.more) : "", d.diary.map((e) => el("li", "",
+      line(el("span", "small", join(day(e.date), e.kind)), el("span", "small figure", join(e.km !== undefined && km(e.km), e.cost !== undefined && "cost " + num(e.cost)))),
+      el("div", "plain", e.what)))),
+  ));
+  page.at(-1).id = "more";
+  document.getElementById("page").replaceChildren(...page.filter(Boolean));
+}
+
+function result(r) {
+  let data = r && r.structuredContent;
+  const text = r && r.content && r.content[0] && r.content[0].text;
+  if (!data && text && !r.isError) { try { data = JSON.parse(text); } catch { /* shown as text */ } }
+  if (data && data.bike) show(data);
+  else document.getElementById("page").replaceChildren(el("p", "plain", text || "There is nothing to show."));
+}
+
+// The page talks to the app that shows it as MCP Apps describes: JSON-RPC in
+// messages between windows.
+const send = (message) => window.parent.postMessage({ jsonrpc: "2.0", ...message }, "*");
+let height = 0;
+function resized() {
+  const now = Math.ceil(document.documentElement.getBoundingClientRect().height);
+  if (now === height) return;
+  height = now;
+  send({ method: "ui/notifications/size-changed", params: { width: window.innerWidth, height } });
+}
+function context(c) {
+  if (!c) return;
+  const root = document.documentElement;
+  if (c.locale) locale = c.locale;
+  if (c.theme) root.style.colorScheme = c.theme;
+  for (const [name, value] of Object.entries((c.styles && c.styles.variables) || {})) if (value) root.style.setProperty(name, value);
+  const fonts = c.styles && c.styles.css && c.styles.css.fonts;
+  if (fonts) document.head.append(el("style", "", fonts));
+  const inset = c.safeAreaInsets;
+  if (inset) document.body.style.padding = ["top", "right", "bottom", "left"].map((side) => Math.max(16, inset[side] || 0) + "px").join(" ");
+}
+window.addEventListener("message", (event) => {
+  const m = event.data;
+  if (event.source !== window.parent || !m || m.jsonrpc !== "2.0") return;
+  if (m.id === 1 && !m.method) {
+    if (m.result) context(m.result.hostContext);
+    send({ method: "ui/notifications/initialized" });
+    new ResizeObserver(resized).observe(document.documentElement);
+  } else if (m.method === "ui/notifications/tool-result") result(m.params);
+  else if (m.method === "ui/notifications/tool-cancelled") result();
+  else if (m.method === "ui/notifications/host-context-changed") context(m.params);
+  else if (m.method && m.id !== undefined) {
+    const known = m.method === "ping" || m.method === "ui/resource-teardown";
+    send(known ? { id: m.id, result: {} } : { id: m.id, error: { code: -32601, message: "not supported" } });
+  }
+});
+send({ id: 1, method: "ui/initialize", params: { appInfo: { name: "Cyclokeeper", version: "1" }, appCapabilities: { availableDisplayModes: ["inline"] }, protocolVersion: "2026-01-26" } });
+</script>
+</body>
+</html>
