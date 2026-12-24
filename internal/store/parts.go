@@ -17,9 +17,13 @@ type PartChange struct {
 	Name, Brand, Model, Notes, Set, Seller *string
 	WeightKg, ReplaceKm, Price             *float64
 	Retired                                *bool
+	Clear                                  []string // fields to empty: price
 }
 
-func (c PartChange) apply(p *maintenance.Part) {
+func (c PartChange) apply(p *maintenance.Part) error {
+	if err := clearFields(c.Clear, map[string]func(){"price": func() { p.Price = nil }}); err != nil {
+		return err
+	}
 	for dst, v := range map[*string]*string{&p.Name: c.Name, &p.Brand: c.Brand, &p.Model: c.Model, &p.Notes: c.Notes, &p.Set: c.Set, &p.Seller: c.Seller} {
 		if v != nil {
 			*dst = strings.TrimSpace(*v)
@@ -31,6 +35,7 @@ func (c PartChange) apply(p *maintenance.Part) {
 	if c.Price != nil {
 		p.Price = c.Price
 	}
+	return nil
 }
 
 // PartRef names an existing part by ID, or describes a new one by type or by
@@ -59,7 +64,7 @@ type Fit struct {
 
 // FitPart puts a part on a bike and takes off the one of the same type, if any.
 func (s *Store) FitPart(ctx context.Context, f Fit) (fitted maintenance.Part, replaced *maintenance.Part, err error) {
-	err = s.inTx(ctx, "fit part on "+f.Bike, func(tx *sql.Tx) (err error) {
+	err = s.inOdometerTx(ctx, "fit part on "+f.Bike, func(tx *sql.Tx) (err error) {
 		fitted, replaced, err = fitOne(ctx, tx, f)
 		return err
 	})
@@ -142,7 +147,7 @@ func fitOne(ctx context.Context, tx *sql.Tx, f Fit) (fitted maintenance.Part, re
 // of the set that was on.
 func (s *Store) FitSet(ctx context.Context, set, bike string, on time.Time, odometerKm float64, others maintenance.Odometers) (fitted, removed []maintenance.Part, err error) {
 	set = strings.TrimSpace(set)
-	err = s.inTx(ctx, fmt.Sprintf("fit set %q on %s", set, bike), func(tx *sql.Tx) error {
+	err = s.inOdometerTx(ctx, fmt.Sprintf("fit set %q on %s", set, bike), func(tx *sql.Tx) error {
 		_, bike, err := findBike(ctx, tx, bike)
 		if err != nil {
 			return err
@@ -277,6 +282,8 @@ type ImportedPart struct {
 }
 
 // ImportParts brings in a whole list for one bike, or nothing if a line is wrong.
+// The odometer at which a part went on is worked out from its km, which are
+// rarely exact, so one that does not agree with the log is not refused.
 func (s *Store) ImportParts(ctx context.Context, bike string, odometerKm float64, others maintenance.Odometers, list []ImportedPart) (out []maintenance.Part, err error) {
 	if len(list) == 0 {
 		return nil, errors.New("the list is empty")
@@ -331,6 +338,7 @@ type UseChange struct {
 	FittedKm            *float64 // only while the part is on the bike
 	DistanceKm          *float64 // only for a finished stretch
 	Reason              *string
+	Clear               []string // fields to empty: fitted_on, removed_on
 }
 
 // UpdateUse corrects a stretch entered wrong. Services logged on the part after
@@ -347,6 +355,15 @@ func (s *Store) UpdateUse(ctx context.Context, partID, useID int64, c UseChange)
 			if past.DistanceKm != nil {
 				before += *past.DistanceKm
 			}
+		}
+		if u.DistanceKm == nil && slices.Contains(c.Clear, "removed_on") {
+			return fmt.Errorf("%s is still on %s and has no removal date; use remove_part to take it off", p.Label(), u.Bike)
+		}
+		if err := clearFields(c.Clear, map[string]func(){
+			"fitted_on":  func() { u.FittedOn = nil },
+			"removed_on": func() { u.RemovedOn = nil },
+		}); err != nil {
+			return err
 		}
 		if c.FittedOn != nil {
 			u.FittedOn = c.FittedOn
@@ -411,7 +428,9 @@ func (s *Store) UpdatePart(ctx context.Context, id int64, c PartChange) (mainten
 	})
 }
 
-// DeletePart erases a part, its uses and the services logged on it.
+// DeletePart erases a part, its uses and the services logged on it. A service
+// with a bill, a note or advice says more than what was done to the part, so it
+// stays, with that work as text.
 func (s *Store) DeletePart(ctx context.Context, id int64) (gone maintenance.Part, err error) {
 	err = s.inTx(ctx, fmt.Sprintf("delete part #%d", id), func(tx *sql.Tx) error {
 		p, err := onePart(ctx, tx, id)
@@ -419,6 +438,11 @@ func (s *Store) DeletePart(ctx context.Context, id int64) (gone maintenance.Part
 			return err
 		}
 		gone = *p
+		if _, err := tx.ExecContext(ctx, `UPDATE work SET part_id = NULL, part_km = NULL, job_id = NULL, top_up = 0, wax_id = NULL, wax_factor = 0,
+				title = coalesce((SELECT name FROM jobs WHERE id = job_id), title) || iif(top_up, ' (top-up)', '') || ' on ' || ?
+			WHERE part_id = ? AND visit_id IN (SELECT id FROM visits WHERE cost IS NOT NULL OR note <> '' OR advice <> '')`, p.Label(), id); err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx, "DELETE FROM parts WHERE id = ?", id); err != nil {
 			return err
 		}
@@ -435,7 +459,7 @@ func (s *Store) Parts(ctx context.Context) ([]maintenance.Part, error) {
 }
 
 func (s *Store) changePart(ctx context.Context, what string, id int64, fn func(*sql.Tx, maintenance.Part) error) (out maintenance.Part, err error) {
-	err = s.inTx(ctx, fmt.Sprintf("%s part #%d", what, id), func(tx *sql.Tx) error {
+	err = s.inOdometerTx(ctx, fmt.Sprintf("%s part #%d", what, id), func(tx *sql.Tx) error {
 		p, err := onePart(ctx, tx, id)
 		if err != nil {
 			return err
@@ -454,18 +478,20 @@ func (s *Store) changePart(ctx context.Context, what string, id int64, fn func(*
 // upsertPart creates the part, or applies the change to an existing one.
 func upsertPart(ctx context.Context, tx *sql.Tx, ref PartRef) (maintenance.Part, error) {
 	var p maintenance.Part
+	var label string // of the part that the id belongs to
 	if ref.ID != 0 {
 		found, err := onePart(ctx, tx, ref.ID)
 		if err != nil {
 			return p, err
 		}
-		p = *found
+		p, label = *found, found.Label()
 	} else if ref.SameAs != 0 {
 		like, err := onePart(ctx, tx, ref.SameAs)
 		if err != nil {
 			return p, err
 		}
 		p = maintenance.Part{Type: like.Type, Brand: like.Brand, Model: like.Model, WeightKg: like.WeightKg, ReplaceKm: like.ReplaceKm}
+		label = like.Label()
 	} else {
 		kind, err := maintenance.ParsePartType(ref.Type)
 		if err != nil {
@@ -473,7 +499,17 @@ func upsertPart(ctx context.Context, tx *sql.Tx, ref PartRef) (maintenance.Part,
 		}
 		p.Type = kind
 	}
-	ref.apply(&p)
+	if ref.Type != "" {
+		// Someone who says cassette and gives the number of a chain got one wrong.
+		if kind, err := maintenance.ParsePartType(ref.Type); err != nil {
+			return p, err
+		} else if kind != p.Type {
+			return p, fmt.Errorf("%s is a %s, not a %s", label, strings.ToLower(p.Type), strings.ToLower(kind))
+		}
+	}
+	if err := ref.apply(&p); err != nil {
+		return p, err
+	}
 	if err := p.Validate(); err != nil {
 		return p, err
 	}

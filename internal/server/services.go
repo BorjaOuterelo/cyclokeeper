@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -102,6 +103,8 @@ type logServiceIn struct {
 type logServiceOut struct {
 	Logged serviceOut `json:"logged"`
 	Jobs   []jobOut   `json:"jobs,omitempty" jsonschema:"the jobs that were done, with their intervals"`
+
+	Warnings []string `json:"warnings,omitempty" jsonschema:"ask the user about these"`
 }
 
 func (t *tools) logService(ctx context.Context, _ *mcp.CallToolRequest, in logServiceIn) (*mcp.CallToolResult, logServiceOut, error) {
@@ -136,7 +139,11 @@ func (t *tools) logService(ctx context.Context, _ *mcp.CallToolRequest, in logSe
 			out.Jobs = append(out.Jobs, toJobOut(j))
 		}
 	}
-	return nil, out, nil
+	past, err := t.store.History(ctx, store.VisitFilter{Bike: v.Bike})
+	for _, again := range v.Repeats(past) {
+		out.Warnings = append(out.Warnings, fmt.Sprintf("%s. If this is the same one, delete the new one, service %d, with delete_service.", again, v.ID))
+	}
+	return nil, out, err
 }
 
 type updateServiceIn struct {
@@ -152,6 +159,7 @@ type updateServiceIn struct {
 	Note           *string      `json:"note,omitempty"`
 	Advice         *string      `json:"advice,omitempty"`
 	AdviceDone     *bool        `json:"advice_done,omitempty" jsonschema:"true once the advice was followed or no longer matters"`
+	Clear          []string     `json:"clear,omitempty" jsonschema:"fields to empty: odometer_km, cost, labour_cost, parts_cost"`
 }
 
 func (t *tools) updateService(ctx context.Context, _ *mcp.CallToolRequest, in updateServiceIn) (*mcp.CallToolResult, serviceOut, error) {
@@ -165,7 +173,7 @@ func (t *tools) updateService(ctx context.Context, _ *mcp.CallToolRequest, in up
 	}
 	v, err := t.store.UpdateVisit(ctx, in.ID, store.VisitChange{
 		DoneOn: doneOn, OdometerKm: in.OdometerKm, Cost: in.Cost, LabourCost: in.LabourCost, PartsCost: in.PartsCost,
-		DoneBy: in.DoneBy, Note: in.Note, Advice: in.Advice, AdviceDone: in.AdviceDone, Work: toWork(in.Work), Others: others,
+		DoneBy: in.DoneBy, Note: in.Note, Advice: in.Advice, AdviceDone: in.AdviceDone, Work: toWork(in.Work), Others: others, Clear: in.Clear,
 	})
 	if err != nil {
 		return nil, serviceOut{}, err

@@ -40,7 +40,7 @@ func (s *Store) ShareParts(ctx context.Context, bike, with string, types []strin
 	if len(types) == 0 {
 		return errors.New("say which types of part are shared")
 	}
-	return s.inTx(ctx, fmt.Sprintf("share parts of %s with %s", bike, with), func(tx *sql.Tx) error {
+	return s.inOdometerTx(ctx, fmt.Sprintf("share parts of %s with %s", bike, with), func(tx *sql.Tx) error {
 		bikeID, bike, err := findBike(ctx, tx, bike)
 		if err != nil {
 			return err
@@ -105,7 +105,7 @@ func (s *Store) ShareParts(ctx context.Context, bike, with string, types []strin
 
 // StopSharing ends it for these types, or for all if there are none given.
 func (s *Store) StopSharing(ctx context.Context, bike, with string, types []string, on time.Time, withKm float64) error {
-	return s.inTx(ctx, fmt.Sprintf("stop sharing parts of %s with %s", bike, with), func(tx *sql.Tx) error {
+	return s.inOdometerTx(ctx, fmt.Sprintf("stop sharing parts of %s with %s", bike, with), func(tx *sql.Tx) error {
 		_, bike, err := findBike(ctx, tx, bike)
 		if err != nil {
 			return err

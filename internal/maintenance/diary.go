@@ -3,6 +3,7 @@ package maintenance
 import (
 	"cmp"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -133,12 +134,7 @@ type Year struct {
 
 // Years sums up a bike's years, newest first. Km run from the odometer known
 // nearest to the start of the year to the last one in it.
-func Years(bike string, readings []Logged, visits []Visit, parts []Part) []Year {
-	type point struct {
-		on time.Time
-		km float64
-	}
-	var points []point
+func Years(bike string, known []Logged, visits []Visit) []Year {
 	years := map[int]*Year{}
 	at := func(on time.Time) *Year {
 		if years[on.Year()] == nil {
@@ -146,13 +142,11 @@ func Years(bike string, readings []Logged, visits []Visit, parts []Part) []Year 
 		}
 		return years[on.Year()]
 	}
-	add := func(on time.Time, km float64) {
-		at(on)
-		points = append(points, point{on, km})
-	}
-	for _, l := range readings {
-		if l.Bike == bike && l.On != nil {
-			add(*l.On, l.Km)
+	var points []Logged
+	for _, l := range ofBike(bike, known) {
+		if l.On != nil {
+			points = append(points, l)
+			at(*l.On)
 		}
 	}
 	for _, v := range visits {
@@ -162,35 +156,24 @@ func Years(bike string, readings []Logged, visits []Visit, parts []Part) []Year 
 		y := at(v.DoneOn)
 		y.Services++
 		if v.Cost != nil {
-			y.Cost += *v.Cost
-		}
-		if v.OdometerKm != nil {
-			add(v.DoneOn, *v.OdometerKm)
+			y.Cost = math.Round((y.Cost+*v.Cost)*100) / 100 // no dust such as 0.30000000000000004
 		}
 	}
-	for _, p := range parts {
-		for _, u := range p.Uses {
-			if u.Bike == bike && u.FittedOn != nil && u.FittedKm != nil {
-				add(*u.FittedOn, *u.FittedKm)
-			}
-		}
-	}
-	slices.SortFunc(points, func(a, b point) int { return cmp.Or(a.on.Compare(b.on), cmp.Compare(a.km, b.km)) })
 	var out []Year
 	for _, y := range years {
 		start := time.Date(y.Year, 1, 1, 0, 0, 0, 0, time.UTC)
-		var first, last *point
+		var first, last *Logged
 		for i, p := range points {
-			if p.on.Year() <= y.Year && (first == nil || p.on.Sub(start).Abs() < first.on.Sub(start).Abs()) {
+			if p.On.Year() <= y.Year && (first == nil || p.On.Sub(start).Abs() < first.On.Sub(start).Abs()) {
 				first = &points[i]
 			}
-			if p.on.Year() == y.Year {
+			if p.On.Year() == y.Year {
 				last = &points[i]
 			}
 		}
-		if first != nil && last != nil && last.on.After(first.on) && last.km >= first.km {
-			km := last.km - first.km
-			y.Km, y.From, y.To = &km, &first.on, &last.on
+		if first != nil && last != nil && last.On.After(*first.On) && last.Km >= first.Km {
+			km := last.Km - first.Km
+			y.Km, y.From, y.To = &km, first.On, last.On
 		}
 		out = append(out, *y)
 	}

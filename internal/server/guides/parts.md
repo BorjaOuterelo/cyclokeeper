@@ -2,6 +2,7 @@
 
 - Every part has a permanent number, shown as #12. Use it to tell apart parts of the same brand and model.
 - fit_part puts a part on and takes off the one it replaces. Set keep_previous if that one will be used again, as with chains in rotation. Otherwise ask why it came off if the user did not say, and give previous_reason. To put a shelved part back, or move one from another bike, give its part_id. For another one just like it, give same_as.
+- For a part that came with the bike, set date_unknown and odometer_km 0. If it came on a used bike, its earlier km are unknown: say so in its notes.
 - A job with part_type follows the part of that type now on the bike and counts that part's km. Use it for chain waxing and chain wear. After waxing a chain that is off the bike, log it with its part_id.
 - Parts swapped together, such as a wheel with its tyre, cassette and rotor, get the same set name. fit_set then swaps them all.
 - share_parts is for parts used on two bikes without recording each swap: a bike on an indoor trainer, or one pair of pedals moved for each ride. They then count the km of both bikes. For a direct-drive trainer, where the rear wheel is off, share Bottom Bracket, Chain, Chainrings, Crankset, Front Derailleur, Front Shifter Cable, Pedals, Rear Derailleur, Rear Shifter Cable, Saddle and Shift Levers. The trainer is a bike of its own and keeps its own cassette.

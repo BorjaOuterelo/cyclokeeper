@@ -6,6 +6,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -325,6 +327,7 @@ type BikeChange struct {
 	Price    *float64
 	Seller   *string
 	Notes    *string
+	Clear    []string // fields to empty: bought_on, price
 }
 
 // UpdateBike changes a bike's details, renames it, or retires it and brings it
@@ -340,6 +343,12 @@ func (s *Store) UpdateBike(ctx context.Context, name string, c BikeChange) error
 			return err
 		}
 		b := found[0]
+		if err := clearFields(c.Clear, map[string]func(){
+			"bought_on": func() { b.BoughtOn = nil },
+			"price":     func() { b.Price = nil },
+		}); err != nil {
+			return err
+		}
 		set(&b.Name, c.NewName)
 		set(&b.Retired, c.Retired)
 		set(&b.Kind, c.Kind)
@@ -399,13 +408,23 @@ type JobChange struct {
 	StartOn    *time.Time
 	StartKm    *float64
 	NewName    *string
+	Clear      []string // fields to empty: start_date, start_km
 }
 
-// SaveJob creates the job, or changes it if the bike already has one by that name.
-func (s *Store) SaveJob(ctx context.Context, c JobChange) (maintenance.Job, error) {
+// SavedJob is a job as it is after a change.
+type SavedJob struct {
+	maintenance.Job
+	Created bool
+	AlsoOn  []string // other bikes whose job was renamed along with it
+}
+
+// SaveJob creates the job, or changes it if the bike already has one by that
+// name. A part takes its record along by the name of the job, so renaming a job
+// that follows a part renames it on every bike.
+func (s *Store) SaveJob(ctx context.Context, c JobChange) (SavedJob, error) {
 	c.Name = strings.TrimSpace(c.Name)
-	var saved maintenance.Job
-	err := s.inTx(ctx, fmt.Sprintf("save job %q on %s", c.Name, c.Bike), func(tx *sql.Tx) error {
+	var saved SavedJob
+	err := s.inOdometerTx(ctx, fmt.Sprintf("save job %q on %s", c.Name, c.Bike), func(tx *sql.Tx) error {
 		bikeID, bike, err := findBike(ctx, tx, c.Bike)
 		if err != nil {
 			return err
@@ -424,17 +443,20 @@ func (s *Store) SaveJob(ctx context.Context, c JobChange) (maintenance.Job, erro
 		set(&j.PartType, c.PartType)
 		set(&j.TopUpKm, c.TopUpKm)
 		set(&j.WetFactor, c.WetFactor)
+		if err := clearFields(c.Clear, map[string]func(){
+			"start_date": func() { j.StartOn = nil },
+			"start_km":   func() { j.StartKm = nil },
+		}); err != nil {
+			return err
+		}
+		if c.PartType != nil && *c.PartType != "" {
+			j.StartOn, j.StartKm = nil, nil // the part has its own
+		}
 		if c.StartOn != nil {
 			j.StartOn = c.StartOn
 		}
 		if c.StartKm != nil {
 			j.StartKm = c.StartKm
-		}
-		if c.NewName != nil {
-			j.Name = strings.TrimSpace(*c.NewName)
-			if other, err := findJob(ctx, tx, bike, j.Name); err == nil && other.ID != j.ID {
-				return fmt.Errorf("%s already has a job called %q", bike, other.Name)
-			}
 		}
 		if j.PartType != "" {
 			if j.PartType, err = maintenance.ParsePartType(j.PartType); err != nil {
@@ -444,10 +466,17 @@ func (s *Store) SaveJob(ctx context.Context, c JobChange) (maintenance.Job, erro
 				return err
 			}
 		}
+		if c.NewName != nil {
+			old := j.Name
+			j.Name = strings.TrimSpace(*c.NewName)
+			if saved.AlsoOn, err = renameTwins(ctx, tx, j, old); err != nil {
+				return err
+			}
+		}
 		if err := j.Validate(); err != nil {
 			return err
 		}
-		saved = j
+		saved.Job, saved.Created = j, j.ID == 0
 		var id any
 		if j.ID != 0 {
 			id = j.ID
@@ -467,12 +496,110 @@ func (s *Store) SaveJob(ctx context.Context, c JobChange) (maintenance.Job, erro
 	return saved, err
 }
 
+// renameTwins gives the jobs of the same name that follow the same type of part
+// on other bikes the new name of j too, and returns those bikes.
+func renameTwins(ctx context.Context, tx *sql.Tx, j maintenance.Job, old string) ([]string, error) {
+	jobs, err := collect(ctx, tx, scanJob, selectJobs+"ORDER BY b.name")
+	if err != nil {
+		return nil, err
+	}
+	taken := func(bike string, id int64) error {
+		if i := slices.IndexFunc(jobs, func(o maintenance.Job) bool {
+			return o.Bike == bike && o.ID != id && strings.EqualFold(o.Name, j.Name)
+		}); i >= 0 {
+			return fmt.Errorf("%s already has a job called %q", bike, jobs[i].Name)
+		}
+		return nil
+	}
+	if err := taken(j.Bike, j.ID); err != nil {
+		return nil, err
+	}
+	var also []string
+	for _, o := range jobs {
+		if o.ID == j.ID || j.PartType == "" || o.PartType != j.PartType || !strings.EqualFold(o.Name, old) {
+			continue
+		}
+		if err := taken(o.Bike, o.ID); err != nil {
+			return nil, err
+		}
+		if _, err := tx.ExecContext(ctx, "UPDATE jobs SET name = ? WHERE id = ?", j.Name, o.ID); err != nil {
+			return nil, err
+		}
+		also = append(also, o.Bike)
+	}
+	return also, nil
+}
+
+// RemoveJob deletes a job entered by mistake. One with a history stays.
+func (s *Store) RemoveJob(ctx context.Context, bike, name string) error {
+	return s.inTx(ctx, fmt.Sprintf("remove job %q from %s", name, bike), func(tx *sql.Tx) error {
+		_, bike, err := findBike(ctx, tx, bike)
+		if err != nil {
+			return err
+		}
+		j, err := findJob(ctx, tx, bike, name)
+		if err != nil {
+			return err
+		}
+		var times int
+		if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM work WHERE job_id = ?", j.ID).Scan(&times); err != nil {
+			return err
+		}
+		if times > 0 {
+			return fmt.Errorf("%q was logged %d time(s) on %s, and removing it would lose that; pause it instead", j.Name, times, bike)
+		}
+		_, err = tx.ExecContext(ctx, "DELETE FROM jobs WHERE id = ?", j.ID)
+		return err
+	})
+}
+
 func findBike(ctx context.Context, tx *sql.Tx, name string) (id int64, official string, err error) {
 	err = tx.QueryRowContext(ctx, "SELECT id, name FROM bikes WHERE name = ?", strings.TrimSpace(name)).Scan(&id, &official)
 	if errors.Is(err, sql.ErrNoRows) {
-		err = fmt.Errorf("bike %q: %w", name, ErrNotFound)
+		err = unknownBike(ctx, tx, name)
 	}
 	return
+}
+
+// unknownBike and unknownJob name what there is, so that a misspelt name can be
+// put right at once.
+func unknownBike(ctx context.Context, q querier, name string) error {
+	known, err := collect(ctx, q, scanString, "SELECT name FROM bikes ORDER BY name")
+	if err != nil {
+		return err
+	}
+	if len(known) == 0 {
+		return fmt.Errorf("bike %q: %w; there are no bikes yet", name, ErrNotFound)
+	}
+	return fmt.Errorf("bike %q: %w; known bikes: %s", name, ErrNotFound, strings.Join(known, ", "))
+}
+
+func unknownJob(ctx context.Context, q querier, bike, name string) error {
+	known, err := collect(ctx, q, scanString, "SELECT DISTINCT j.name FROM jobs j JOIN bikes b ON b.id = j.bike_id WHERE ? = '' OR b.name = ? ORDER BY j.name", bike, bike)
+	if err != nil {
+		return err
+	}
+	switch {
+	case bike == "" && len(known) > 0:
+		return fmt.Errorf("job %q: %w; known jobs: %s", name, ErrNotFound, strings.Join(known, ", "))
+	case bike == "":
+		return fmt.Errorf("job %q: %w; there are no jobs yet", name, ErrNotFound)
+	case len(known) == 0:
+		return fmt.Errorf("job %q: %w; %s has no jobs yet", name, ErrNotFound, bike)
+	}
+	return fmt.Errorf("job %q: %w; jobs of %s: %s", name, ErrNotFound, bike, strings.Join(known, ", "))
+}
+
+// clearFields empties the named fields, for values that were entered by mistake.
+func clearFields(names []string, can map[string]func()) error {
+	for _, n := range names {
+		empty, ok := can[strings.TrimSpace(n)]
+		if !ok {
+			return fmt.Errorf("%q cannot be cleared here; choose from: %s", n, strings.Join(slices.Sorted(maps.Keys(can)), ", "))
+		}
+		empty()
+	}
+	return nil
 }
 
 func set[T any](dst *T, v *T) {
@@ -501,7 +628,7 @@ func findJob(ctx context.Context, q querier, bike, name string) (maintenance.Job
 		return maintenance.Job{}, err
 	}
 	if len(jobs) == 0 {
-		return maintenance.Job{}, fmt.Errorf("job %q on bike %q: %w", name, bike, ErrNotFound)
+		return maintenance.Job{}, unknownJob(ctx, q, strings.TrimSpace(bike), name)
 	}
 	return jobs[0], nil
 }

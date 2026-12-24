@@ -148,6 +148,8 @@ Open advice comes back with every "what's due" until you say it's done.
 
 This takes back the latest change, whatever it was, and can be repeated.
 
+Some mistakes are caught as you make them. An odometer that can't be right beside the others in the log is refused, with the record it contradicts. A service logged twice on one day, or a new job with almost the same name as another, is pointed out. If a wrong number got in anyway, no job that depends on it is called fine until it is corrected.
+
 ### Km and rides
 
 Cyclokeeper keeps one odometer reading per bike and day, also for past days, so you can ask how far you rode in a month. You can add rides too, from any ride log:
@@ -172,7 +174,7 @@ In an assistant that can run scheduled tasks with your connectors, schedule this
 | `log_service` | Records work done, from a quick top-up to a workshop visit |
 | `get_history` | Lists past services with work, measurements and costs |
 | `update_service` | Corrects a service, or marks its advice as done |
-| `save_job` | Creates, changes or pauses a job |
+| `save_job` | Creates, changes, renames or pauses a job, or removes one made by mistake |
 | `delete_service` | Removes a service logged by mistake |
 | `add_bike` | Adds a bike |
 | `show_bike` | Shows one bike: what it is like, its parts, what is due, km and costs per year, and its diary |

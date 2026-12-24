@@ -126,14 +126,14 @@ func TestMergeRefusesAndChangesNothing(t *testing.T) {
 		others []int64
 		job    string
 	}{
-		"both on Road":       {[]int64{2}, ""},
-		"is not known":       {[]int64{3}, "Wax"},
-		"is a cassette":      {[]int64{6}, ""},
-		"given twice":        {[]int64{1}, ""},
-		"not found":          {[]int64{99}, ""},
-		"at least two":       {nil, ""},
-		"on a bike now":      {[]int64{4, 5}, ""},
-		`job "Polish" on bi`: {[]int64{4}, "Polish"},
+		"both on Road":  {[]int64{2}, ""},
+		"is not known":  {[]int64{3}, "Wax"},
+		"is a cassette": {[]int64{6}, ""},
+		"given twice":   {[]int64{1}, ""},
+		"not found":     {[]int64{99}, ""},
+		"at least two":  {nil, ""},
+		"on a bike now": {[]int64{4, 5}, ""},
+		`job "Polish"`:  {[]int64{4}, "Polish"},
 	} {
 		if _, err := s.MergeParts(t.Context(), 1, tt.others, tt.job); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("want %q, got %v", want, err)
