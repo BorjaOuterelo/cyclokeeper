@@ -60,7 +60,7 @@ func Diary(bike string, visits []Visit, parts []Part, rides []Ride, entries []En
 	for _, p := range parts {
 		// Off and on again on one day, such as for a waxing, is no change.
 		same := func(off, on Use) bool {
-			return off.Bike == bike && on.Bike == bike && !off.Borrowed && !on.Borrowed &&
+			return off.Bike == bike && on.Bike == bike && p.As(off).Type == p.As(on).Type && !off.Borrowed && !on.Borrowed &&
 				off.RemovedOn != nil && on.FittedOn != nil && off.RemovedOn.Equal(*on.FittedOn)
 		}
 		for i, u := range p.Uses {
@@ -75,11 +75,11 @@ func Diary(bike string, visits []Visit, parts []Part, rides []Ride, entries []En
 			}
 			if u.FittedOn != nil && !again {
 				c := at(*u.FittedOn)
-				c.on = append(c.on, p.Label())
+				c.on = append(c.on, p.As(u).Label())
 			}
 			if u.RemovedOn != nil && u.DistanceKm != nil && !back {
 				c := at(*u.RemovedOn)
-				text := fmt.Sprintf("%s after %.0f km", p.Label(), *u.DistanceKm)
+				text := fmt.Sprintf("%s after %.0f km", p.As(u).Label(), *u.DistanceKm)
 				if u.Reason != "" {
 					text += ", " + u.Reason
 				}

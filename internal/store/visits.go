@@ -244,7 +244,7 @@ func attachPart(ctx context.Context, tx *sql.Tx, partType string, v maintenance.
 		if p, err = onePart(ctx, tx, *w.PartID); err != nil {
 			return err
 		}
-		if partType != "" && p.Type != partType {
+		if partType != "" && !maintenance.SameKind(p.Type, partType) { // it may have been at the other end then
 			return fmt.Errorf("%s is not a %s", p.Label(), strings.ToLower(partType))
 		}
 	} else if p, err = fittedPart(ctx, tx, v.Bike, maintenance.Slot{Type: partType}); err != nil {

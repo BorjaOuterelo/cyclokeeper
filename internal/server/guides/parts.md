@@ -2,6 +2,7 @@
 
 - Every part has a permanent number, shown as #12. Use it to tell apart parts of the same brand and model.
 - fit_part puts a part on and takes off the one it replaces. Set keep_previous if that one will be used again, as with chains in rotation. Otherwise ask why it came off if the user did not say, and give previous_reason. To put a shelved part back, or move one from another bike, give its part_id. For another one just like it, give same_as.
+- A tyre, brake or cable can move between front and rear and keeps its km: call fit_part with its part_id and the new type, such as Rear Tire. To swap the two, do it twice, the first time with keep_previous. A job follows the place and not the part, so after a swap the job of the front goes on with what is there now. If its last service is then unknown, ask when that was done on this part and log it with that date, the part_id and part_km.
 - For a part that came with the bike, set date_unknown and odometer_km 0. If it came on a used bike, its earlier km are unknown: say so in its notes.
 - A job with part_type follows the part of that type now on the bike and counts that part's km. Use it for chain waxing and chain wear. After waxing a chain that is off the bike, log it with its part_id.
 - Parts swapped together, such as a wheel with its tyre, cassette and rotor, get the same set name. fit_set then swaps them all, and with part_ids it also puts a new set together. Parts of the old set without a match in the new one come off too: say so, from removed.

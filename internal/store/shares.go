@@ -101,7 +101,7 @@ func (s *Store) ShareParts(ctx context.Context, bike, with string, types []strin
 			if u, _ := part.Fitted(); u.FittedOn != nil && on.Before(*u.FittedOn) {
 				return fmt.Errorf("%s was only fitted to %s on %s; use that day or later", part.Label(), bike, u.FittedOn.Format(maintenance.DateLayout))
 			}
-			if err := openBorrowed(ctx, tx, part.ID, with, &on, withKm); err != nil {
+			if err := openBorrowed(ctx, tx, *part, with, &on, withKm); err != nil {
 				return err
 			}
 		}
@@ -183,16 +183,16 @@ func lend(ctx context.Context, tx *sql.Tx, p maintenance.Part, bike string, on *
 		if !(*km >= 0) {
 			return errors.New("odometer cannot be negative")
 		}
-		if err := openBorrowed(ctx, tx, p.ID, sh.With, on, *km); err != nil {
+		if err := openBorrowed(ctx, tx, p, sh.With, on, *km); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func openBorrowed(ctx context.Context, tx *sql.Tx, partID int64, bike string, on *time.Time, km float64) error {
-	_, err := tx.ExecContext(ctx, `INSERT INTO part_uses (part_id, bike_id, fitted_on, fitted_km, borrowed)
-		SELECT ?, id, ?, ?, 1 FROM bikes WHERE name = ?`, partID, dateOrNil(on), km, bike)
+func openBorrowed(ctx context.Context, tx *sql.Tx, p maintenance.Part, bike string, on *time.Time, km float64) error {
+	_, err := tx.ExecContext(ctx, `INSERT INTO part_uses (part_id, type, bike_id, fitted_on, fitted_km, borrowed)
+		SELECT ?, ?, id, ?, ?, 1 FROM bikes WHERE name = ?`, p.ID, p.Type, dateOrNil(on), km, bike)
 	return err
 }
 

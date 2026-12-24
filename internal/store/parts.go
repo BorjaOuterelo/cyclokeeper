@@ -105,7 +105,7 @@ func fitOne(ctx context.Context, tx *sql.Tx, f Fit) (fitted maintenance.Part, re
 		return fitted, nil, err
 	}
 	if u, ok := part.Fitted(); ok {
-		if u.Bike == bike {
+		if u.Bike == bike && part.As(u).Type == part.Type {
 			return fitted, nil, fmt.Errorf("%s is already on %s", part.Label(), bike)
 		}
 		if f.On == nil || now.Get(u.Bike) == nil {
@@ -136,8 +136,8 @@ func fitOne(ctx context.Context, tx *sql.Tx, f Fit) (fitted maintenance.Part, re
 			}
 		}
 	}
-	if _, err := tx.ExecContext(ctx, "INSERT INTO part_uses (part_id, bike_id, fitted_on, fitted_km) VALUES (?, ?, ?, ?)",
-		part.ID, bikeID, dateOrNil(f.On), f.OdometerKm); err != nil {
+	if _, err := tx.ExecContext(ctx, "INSERT INTO part_uses (part_id, type, bike_id, fitted_on, fitted_km) VALUES (?, ?, ?, ?, ?)",
+		part.ID, part.Type, bikeID, dateOrNil(f.On), f.OdometerKm); err != nil {
 		return fitted, nil, err
 	}
 	if err := lend(ctx, tx, part, bike, f.On, f.Others); err != nil {
@@ -299,8 +299,11 @@ func addPast(ctx context.Context, tx *sql.Tx, u PastUse) (out maintenance.Part, 
 	if err != nil {
 		return out, err
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO part_uses (part_id, bike_id, fitted_on, removed_on, distance_km, reason)
-		VALUES (?, ?, ?, ?, ?, ?)`, part.ID, bikeID, dateOrNil(u.FittedOn), dateOrNil(u.RemovedOn), u.DistanceKm, reason); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO part_uses (part_id, type, bike_id, fitted_on, removed_on, distance_km, reason)
+		VALUES (?, ?, ?, ?, ?, ?, ?)`, part.ID, part.Type, bikeID, dateOrNil(u.FittedOn), dateOrNil(u.RemovedOn), u.DistanceKm, reason); err != nil {
+		return out, err
+	}
+	if err := settleType(ctx, tx, part.ID); err != nil {
 		return out, err
 	}
 	p, err := onePart(ctx, tx, part.ID)
@@ -402,6 +405,7 @@ type UseChange struct {
 	FittedKm            *float64 // only while the part is on the bike
 	DistanceKm          *float64 // only for a finished stretch
 	Reason              *string
+	Type                *string  // the other end of the bike, such as Rear Tire for a Front Tire
 	Clear               []string // fields to empty: fitted_on, removed_on
 }
 
@@ -475,10 +479,62 @@ func (s *Store) UpdateUse(ctx context.Context, partID, useID int64, c UseChange)
 				return err
 			}
 		}
-		_, err := tx.ExecContext(ctx, "UPDATE part_uses SET fitted_on = ?, fitted_km = ?, removed_on = ?, distance_km = ?, reason = ? WHERE id = ?",
-			dateOrNil(u.FittedOn), u.FittedKm, dateOrNil(u.RemovedOn), u.DistanceKm, u.Reason, useID)
-		return err
+		if c.Type != nil {
+			kind, err := otherEnd(ctx, tx, p, u, *c.Type)
+			if err != nil {
+				return err
+			}
+			u.Type = kind
+		}
+		if _, err := tx.ExecContext(ctx, "UPDATE part_uses SET type = ?, fitted_on = ?, fitted_km = ?, removed_on = ?, distance_km = ?, reason = ? WHERE id = ?",
+			u.Type, dateOrNil(u.FittedOn), u.FittedKm, dateOrNil(u.RemovedOn), u.DistanceKm, u.Reason, useID); err != nil {
+			return err
+		}
+		return settleType(ctx, tx, partID)
 	})
+}
+
+// otherEnd checks that a use of a part can be corrected to another type.
+func otherEnd(ctx context.Context, tx *sql.Tx, p maintenance.Part, u maintenance.Use, to string) (string, error) {
+	kind, err := maintenance.ParsePartType(to)
+	if err != nil || kind == u.Type {
+		return kind, err
+	}
+	if !maintenance.SameKind(kind, p.Type) {
+		return "", fmt.Errorf("%s is not a %s", p.Label(), strings.ToLower(kind))
+	}
+	if u.DistanceKm != nil && !u.Borrowed {
+		return kind, nil
+	}
+	// It is on a bike now, where that place has to be free. What another bike
+	// borrows goes by the place too.
+	shares, err := listShares(ctx, tx)
+	if err != nil {
+		return "", err
+	}
+	for _, sh := range shares {
+		if u.Borrowed || (sh.Bike == u.Bike && (sh.PartType == kind || sh.PartType == u.Type)) {
+			return "", fmt.Errorf("the %s of %s is shared with %s; end that with share_parts first", strings.ToLower(sh.PartType), sh.Bike, sh.With)
+		}
+	}
+	if err := refuseBorrowed(ctx, tx, u.Bike, kind); err != nil {
+		return "", err
+	}
+	there, err := fittedPart(ctx, tx, u.Bike, maintenance.Slot{Type: kind})
+	if err == nil && there != nil {
+		err = fmt.Errorf("%s already has a %s, %s", u.Bike, strings.ToLower(kind), there.Label())
+	}
+	return kind, err
+}
+
+// settleType makes a part what it was in its latest use.
+func settleType(ctx context.Context, tx *sql.Tx, id int64) error {
+	p, err := onePart(ctx, tx, id)
+	if err != nil || len(p.Uses) == 0 {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, "UPDATE parts SET type = ? WHERE id = ?", p.Uses[len(p.Uses)-1].Type, id)
+	return err
 }
 
 // UpdatePart edits a part's details.
@@ -565,11 +621,14 @@ func upsertPart(ctx context.Context, tx *sql.Tx, ref PartRef) (maintenance.Part,
 	}
 	if ref.Type != "" {
 		// Someone who says cassette and gives the number of a chain got one wrong.
-		if kind, err := maintenance.ParsePartType(ref.Type); err != nil {
+		kind, err := maintenance.ParsePartType(ref.Type)
+		if err != nil {
 			return p, err
-		} else if kind != p.Type {
+		}
+		if !maintenance.SameKind(kind, p.Type) {
 			return p, fmt.Errorf("%s is a %s, not a %s", label, strings.ToLower(p.Type), strings.ToLower(kind))
 		}
+		p.Type = kind // perhaps at the other end of the bike from now on
 	}
 	if err := ref.apply(&p); err != nil {
 		return p, err
@@ -590,7 +649,7 @@ func upsertPart(ctx context.Context, tx *sql.Tx, ref PartRef) (maintenance.Part,
 		INSERT INTO parts (id, type, name, brand, model, notes, weight_kg, replace_km, retired, price, set_name, seller,
 			serial, bought_on, warranty_until, billed_in)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT (id) DO UPDATE SET name = excluded.name, brand = excluded.brand, model = excluded.model,
+		ON CONFLICT (id) DO UPDATE SET type = excluded.type, name = excluded.name, brand = excluded.brand, model = excluded.model,
 			notes = excluded.notes, weight_kg = excluded.weight_kg, replace_km = excluded.replace_km, retired = excluded.retired,
 			price = excluded.price, set_name = excluded.set_name, seller = excluded.seller,
 			serial = excluded.serial, bought_on = excluded.bought_on, warranty_until = excluded.warranty_until, billed_in = excluded.billed_in
@@ -677,7 +736,7 @@ func loadParts(ctx context.Context, q querier, where string, args ...any) ([]mai
 	// Uses without a date come first: those parts were there from the start.
 	uses, err := collect(ctx, q, func(r *sql.Rows) (u use, err error) {
 		var fitted, removed sql.NullString
-		if err = r.Scan(&u.partID, &u.ID, &u.Bike, &fitted, &u.FittedKm, &removed, &u.DistanceKm, &u.Borrowed, &u.Reason); err != nil {
+		if err = r.Scan(&u.partID, &u.ID, &u.Type, &u.Bike, &fitted, &u.FittedKm, &removed, &u.DistanceKm, &u.Borrowed, &u.Reason); err != nil {
 			return
 		}
 		if u.FittedOn, err = parseDate(fitted); err != nil {
@@ -685,7 +744,7 @@ func loadParts(ctx context.Context, q querier, where string, args ...any) ([]mai
 		}
 		u.RemovedOn, err = parseDate(removed)
 		return
-	}, `SELECT u.part_id, u.id, b.name, u.fitted_on, u.fitted_km, u.removed_on, u.distance_km, u.borrowed, u.reason
+	}, `SELECT u.part_id, u.id, u.type, b.name, u.fitted_on, u.fitted_km, u.removed_on, u.distance_km, u.borrowed, u.reason
 		FROM part_uses u JOIN bikes b ON b.id = u.bike_id
 		ORDER BY u.distance_km IS NULL, u.fitted_on, u.removed_on, u.id`)
 	if err != nil {
