@@ -3,7 +3,6 @@ package maintenance
 import (
 	"cmp"
 	"fmt"
-	"math"
 	"slices"
 	"strings"
 	"time"
@@ -153,7 +152,7 @@ func Years(bike string, known []Logged, visits []Visit) []Year {
 		y := at(v.DoneOn)
 		y.Services++
 		if v.Cost != nil {
-			y.Cost = math.Round((y.Cost+*v.Cost)*100) / 100 // no dust such as 0.30000000000000004
+			y.Cost = cents(y.Cost + *v.Cost)
 		}
 	}
 	var out []Year

@@ -14,17 +14,24 @@ import (
 
 // PartChange edits a part's own details. Nil fields keep their value.
 type PartChange struct {
-	Name, Brand, Model, Notes, Set, Seller *string
-	WeightKg, ReplaceKm, Price             *float64
-	Retired                                *bool
-	Clear                                  []string // fields to empty: price
+	Name, Brand, Model, Notes, Set, Seller, Serial *string
+	WeightKg, ReplaceKm, Price                     *float64
+	Retired                                        *bool
+	BoughtOn, WarrantyUntil                        *time.Time
+	BilledIn                                       *int64   // the visit whose bill has the price
+	Clear                                          []string // fields to empty: price, bought_on, warranty_until, billed_in
 }
 
 func (c PartChange) apply(p *maintenance.Part) error {
-	if err := clearFields(c.Clear, map[string]func(){"price": func() { p.Price = nil }}); err != nil {
+	if err := clearFields(c.Clear, map[string]func(){
+		"price":          func() { p.Price = nil },
+		"bought_on":      func() { p.BoughtOn = nil },
+		"warranty_until": func() { p.WarrantyUntil = nil },
+		"billed_in":      func() { p.BilledIn = nil },
+	}); err != nil {
 		return err
 	}
-	for dst, v := range map[*string]*string{&p.Name: c.Name, &p.Brand: c.Brand, &p.Model: c.Model, &p.Notes: c.Notes, &p.Set: c.Set, &p.Seller: c.Seller} {
+	for dst, v := range map[*string]*string{&p.Name: c.Name, &p.Brand: c.Brand, &p.Model: c.Model, &p.Notes: c.Notes, &p.Set: c.Set, &p.Seller: c.Seller, &p.Serial: c.Serial} {
 		if v != nil {
 			*dst = strings.TrimSpace(*v)
 		}
@@ -32,9 +39,10 @@ func (c PartChange) apply(p *maintenance.Part) error {
 	set(&p.WeightKg, c.WeightKg)
 	set(&p.ReplaceKm, c.ReplaceKm)
 	set(&p.Retired, c.Retired)
-	if c.Price != nil {
-		p.Price = c.Price
-	}
+	give(&p.Price, c.Price)
+	give(&p.BoughtOn, c.BoughtOn)
+	give(&p.WarrantyUntil, c.WarrantyUntil)
+	give(&p.BilledIn, c.BilledIn)
 	return nil
 }
 
@@ -569,18 +577,26 @@ func upsertPart(ctx context.Context, tx *sql.Tx, ref PartRef) (maintenance.Part,
 	if err := p.Validate(); err != nil {
 		return p, err
 	}
+	if ref.BilledIn != nil {
+		if _, err := oneVisit(ctx, tx, *ref.BilledIn); err != nil {
+			return p, err
+		}
+	}
 	var id any
 	if p.ID != 0 {
 		id = p.ID
 	}
 	err := tx.QueryRowContext(ctx, `
-		INSERT INTO parts (id, type, name, brand, model, notes, weight_kg, replace_km, retired, price, set_name, seller)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO parts (id, type, name, brand, model, notes, weight_kg, replace_km, retired, price, set_name, seller,
+			serial, bought_on, warranty_until, billed_in)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (id) DO UPDATE SET name = excluded.name, brand = excluded.brand, model = excluded.model,
 			notes = excluded.notes, weight_kg = excluded.weight_kg, replace_km = excluded.replace_km, retired = excluded.retired,
-			price = excluded.price, set_name = excluded.set_name, seller = excluded.seller
+			price = excluded.price, set_name = excluded.set_name, seller = excluded.seller,
+			serial = excluded.serial, bought_on = excluded.bought_on, warranty_until = excluded.warranty_until, billed_in = excluded.billed_in
 		RETURNING id`,
-		id, p.Type, p.Name, p.Brand, p.Model, p.Notes, p.WeightKg, p.ReplaceKm, p.Retired, p.Price, p.Set, p.Seller).Scan(&p.ID)
+		id, p.Type, p.Name, p.Brand, p.Model, p.Notes, p.WeightKg, p.ReplaceKm, p.Retired, p.Price, p.Set, p.Seller,
+		p.Serial, dateOrNil(p.BoughtOn), dateOrNil(p.WarrantyUntil), p.BilledIn).Scan(&p.ID)
 	return p, err
 }
 
@@ -641,10 +657,15 @@ func onePart(ctx context.Context, q querier, id int64) (*maintenance.Part, error
 
 func loadParts(ctx context.Context, q querier, where string, args ...any) ([]maintenance.Part, error) {
 	parts, err := collect(ctx, q, func(r *sql.Rows) (p maintenance.Part, err error) {
-		err = r.Scan(&p.ID, &p.Type, &p.Name, &p.Brand, &p.Model, &p.Notes, &p.WeightKg, &p.ReplaceKm, &p.Retired, &p.Price, &p.Set, &p.Seller, &p.ForBike)
+		var bought, warranty sql.NullString
+		err = r.Scan(&p.ID, &p.Type, &p.Name, &p.Brand, &p.Model, &p.Notes, &p.WeightKg, &p.ReplaceKm, &p.Retired, &p.Price, &p.Set, &p.Seller, &p.ForBike,
+			&p.Serial, &bought, &warranty, &p.BilledIn)
+		if err == nil {
+			err = parseDates(map[**time.Time]sql.NullString{&p.BoughtOn: bought, &p.WarrantyUntil: warranty})
+		}
 		return
 	}, `SELECT p.id, p.type, p.name, p.brand, p.model, p.notes, p.weight_kg, p.replace_km, p.retired, p.price, p.set_name, p.seller,
-			coalesce((SELECT name FROM bikes WHERE id = p.for_bike_id), '')
+			coalesce((SELECT name FROM bikes WHERE id = p.for_bike_id), ''), p.serial, p.bought_on, p.warranty_until, p.billed_in
 		FROM parts p `+where+` ORDER BY p.type, p.id`, args...)
 	if err != nil {
 		return nil, err
@@ -683,6 +704,17 @@ func dateOrNil(t *time.Time) any {
 		return nil
 	}
 	return t.Format(maintenance.DateLayout)
+}
+
+func parseDates(in map[**time.Time]sql.NullString) error {
+	for dst, s := range in {
+		d, err := parseDate(s)
+		if err != nil {
+			return err
+		}
+		*dst = d
+	}
+	return nil
 }
 
 func parseDate(s sql.NullString) (*time.Time, error) {

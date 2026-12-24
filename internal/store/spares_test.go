@@ -115,7 +115,7 @@ func TestExport(t *testing.T) {
 	if _, err := s.LogVisit(t.Context(), visit("2026-01-02", p(100.0), work), nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SaveOdometers(t.Context(), []OdometerChange{{Bike: "Road", Km: 120, On: on("2026-01-03")}}); err != nil {
+	if err := s.SaveOdometers(t.Context(), []OdometerChange{{Bike: "Road", Km: p(120.0), On: on("2026-01-03")}}); err != nil {
 		t.Fatal(err)
 	}
 	var buf bytes.Buffer

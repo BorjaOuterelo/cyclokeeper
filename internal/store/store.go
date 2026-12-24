@@ -224,6 +224,27 @@ UPDATE parts SET type = 'Fork' WHERE type = 'Front Shock';
 UPDATE jobs SET part_type = 'Fork' WHERE part_type = 'Front Shock';
 UPDATE OR IGNORE shares SET part_type = 'Fork' WHERE part_type = 'Front Shock';
 DELETE FROM shares WHERE part_type = 'Front Shock';
+`, `
+ALTER TABLE bikes ADD COLUMN serial TEXT NOT NULL DEFAULT '';
+ALTER TABLE bikes ADD COLUMN registry TEXT NOT NULL DEFAULT '';
+ALTER TABLE bikes ADD COLUMN warranty_until TEXT;
+ALTER TABLE bikes ADD COLUMN sold_on TEXT;
+ALTER TABLE bikes ADD COLUMN sold_price REAL;
+ALTER TABLE parts ADD COLUMN serial TEXT NOT NULL DEFAULT '';
+ALTER TABLE parts ADD COLUMN bought_on TEXT;
+ALTER TABLE parts ADD COLUMN warranty_until TEXT;
+-- The service whose bill has the price of the part already.
+ALTER TABLE parts ADD COLUMN billed_in INTEGER REFERENCES visits(id) ON DELETE SET NULL;
+-- Riding time after one day, up to and including another.
+CREATE TABLE ride_hours (
+	id      INTEGER PRIMARY KEY,
+	bike_id INTEGER NOT NULL REFERENCES bikes(id) ON DELETE CASCADE,
+	since   TEXT NOT NULL,
+	until   TEXT NOT NULL,
+	hours   REAL NOT NULL,
+	source  TEXT NOT NULL DEFAULT '',
+	UNIQUE (bike_id, since, until)
+);
 `}
 
 // Store is safe for concurrent use.
@@ -314,14 +335,16 @@ func (s *Store) Bikes(ctx context.Context) ([]Bike, error) {
 	return collect(ctx, s.db, scanBike, selectBikes+"ORDER BY name")
 }
 
-const selectBikes = "SELECT name, retired, kind, brand, model, year, size, weight_kg, bought_on, price, seller, notes FROM bikes "
+const selectBikes = `SELECT name, retired, kind, brand, model, year, size, weight_kg, bought_on, price, seller, notes,
+	serial, registry, warranty_until, sold_on, sold_price FROM bikes `
 
 func scanBike(r *sql.Rows) (b Bike, err error) {
-	var bought sql.NullString
-	if err = r.Scan(&b.Name, &b.Retired, &b.Kind, &b.Brand, &b.Model, &b.Year, &b.Size, &b.WeightKg, &bought, &b.Price, &b.Seller, &b.Notes); err != nil {
+	var bought, warranty, sold sql.NullString
+	if err = r.Scan(&b.Name, &b.Retired, &b.Kind, &b.Brand, &b.Model, &b.Year, &b.Size, &b.WeightKg, &bought, &b.Price, &b.Seller, &b.Notes,
+		&b.Serial, &b.Registry, &warranty, &sold, &b.SoldPrice); err != nil {
 		return
 	}
-	b.BoughtOn, err = parseDate(bought)
+	err = parseDates(map[**time.Time]sql.NullString{&b.BoughtOn: bought, &b.WarrantyUntil: warranty, &b.SoldOn: sold})
 	return
 }
 
@@ -339,7 +362,13 @@ type BikeChange struct {
 	Price    *float64
 	Seller   *string
 	Notes    *string
-	Clear    []string // fields to empty: bought_on, price
+
+	Serial, Registry *string
+	WarrantyUntil    *time.Time
+	SoldOn           *time.Time // also retires the bike
+	SoldPrice        *float64
+
+	Clear []string // fields to empty: bought_on, price, warranty_until, sold_on, sold_price
 }
 
 // UpdateBike changes a bike's details, renames it, or retires it and brings it
@@ -355,9 +384,13 @@ func (s *Store) UpdateBike(ctx context.Context, name string, c BikeChange) error
 			return err
 		}
 		b := found[0]
+		wasRetired := b.Retired
 		if err := clearFields(c.Clear, map[string]func(){
-			"bought_on": func() { b.BoughtOn = nil },
-			"price":     func() { b.Price = nil },
+			"bought_on":      func() { b.BoughtOn = nil },
+			"price":          func() { b.Price = nil },
+			"warranty_until": func() { b.WarrantyUntil = nil },
+			"sold_on":        func() { b.SoldOn = nil },
+			"sold_price":     func() { b.SoldPrice = nil },
 		}); err != nil {
 			return err
 		}
@@ -371,13 +404,17 @@ func (s *Store) UpdateBike(ctx context.Context, name string, c BikeChange) error
 		set(&b.WeightKg, c.WeightKg)
 		set(&b.Seller, c.Seller)
 		set(&b.Notes, c.Notes)
-		if c.BoughtOn != nil {
-			b.BoughtOn = c.BoughtOn
+		set(&b.Serial, c.Serial)
+		set(&b.Registry, c.Registry)
+		give(&b.BoughtOn, c.BoughtOn)
+		give(&b.Price, c.Price)
+		give(&b.WarrantyUntil, c.WarrantyUntil)
+		give(&b.SoldOn, c.SoldOn)
+		give(&b.SoldPrice, c.SoldPrice)
+		if c.SoldOn != nil {
+			b.Retired = true
 		}
-		if c.Price != nil {
-			b.Price = c.Price
-		}
-		for _, text := range []*string{&b.Name, &b.Kind, &b.Brand, &b.Model, &b.Size, &b.Seller, &b.Notes} {
+		for _, text := range []*string{&b.Name, &b.Kind, &b.Brand, &b.Model, &b.Size, &b.Seller, &b.Notes, &b.Serial, &b.Registry} {
 			*text = strings.TrimSpace(*text)
 		}
 		if err := b.Validate(); err != nil {
@@ -388,7 +425,7 @@ func (s *Store) UpdateBike(ctx context.Context, name string, c BikeChange) error
 		} else if err != nil && !errors.Is(err, ErrNotFound) {
 			return err
 		}
-		if c.Retired != nil && *c.Retired {
+		if b.Retired && !wasRetired {
 			shares, err := listShares(ctx, tx)
 			if err != nil {
 				return err
@@ -400,8 +437,10 @@ func (s *Store) UpdateBike(ctx context.Context, name string, c BikeChange) error
 			}
 		}
 		_, err = tx.ExecContext(ctx, `UPDATE bikes SET name = ?, retired = ?, kind = ?, brand = ?, model = ?, year = ?, size = ?,
-			weight_kg = ?, bought_on = ?, price = ?, seller = ?, notes = ? WHERE id = ?`,
-			b.Name, b.Retired, b.Kind, b.Brand, b.Model, b.Year, b.Size, b.WeightKg, dateOrNil(b.BoughtOn), b.Price, b.Seller, b.Notes, id)
+			weight_kg = ?, bought_on = ?, price = ?, seller = ?, notes = ?, serial = ?, registry = ?, warranty_until = ?,
+			sold_on = ?, sold_price = ? WHERE id = ?`,
+			b.Name, b.Retired, b.Kind, b.Brand, b.Model, b.Year, b.Size, b.WeightKg, dateOrNil(b.BoughtOn), b.Price, b.Seller, b.Notes,
+			b.Serial, b.Registry, dateOrNil(b.WarrantyUntil), dateOrNil(b.SoldOn), b.SoldPrice, id)
 		return err
 	})
 }
@@ -615,6 +654,13 @@ func clearFields(names []string, can map[string]func()) error {
 		empty()
 	}
 	return nil
+}
+
+// give is set for a field that may be unknown.
+func give[T any](dst **T, v *T) {
+	if v != nil {
+		*dst = v
+	}
 }
 
 func set[T any](dst *T, v *T) {

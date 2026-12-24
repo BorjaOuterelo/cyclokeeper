@@ -10,13 +10,17 @@ import (
 	"github.com/BorjaOuterelo/cyclokeeper/internal/maintenance"
 )
 
-// OdometerChange saves what an odometer showed on a day, or removes it.
+// OdometerChange saves what an odometer showed on a day, the riding hours since
+// an earlier day, or both. Remove takes the reading of that day out: the hours
+// since HoursSince if given, and otherwise the km.
 type OdometerChange struct {
-	Bike   string
-	On     time.Time
-	Km     float64
-	Source string
-	Remove bool
+	Bike       string
+	On         time.Time
+	Km         *float64
+	Hours      *float64
+	HoursSince *time.Time
+	Source     string
+	Remove     bool
 }
 
 const selectOdometers = "SELECT b.name, o.read_on, o.km, o.source FROM odometers o JOIN bikes b ON b.id = o.bike_id "
@@ -32,9 +36,8 @@ func scanOdometer(r *sql.Rows) (l maintenance.Logged, err error) {
 }
 
 // SaveOdometers keeps one reading per bike and day; a new one for the same day
-// replaces it. Either all are saved or none. They are routine and easy to put
-// right, so they stay out of undo, where a daily reading would push out the
-// changes a rider wants to take back.
+// replaces it. Either all are saved or none. They are easy to put right, so
+// they stay out of undo.
 func (s *Store) SaveOdometers(ctx context.Context, changes []OdometerChange) error {
 	return s.inPlainTx(ctx, func(tx *sql.Tx) error {
 		before, err := collect(ctx, tx, scanOdometer, selectOdometers)
@@ -47,6 +50,14 @@ func (s *Store) SaveOdometers(ctx context.Context, changes []OdometerChange) err
 				return err
 			}
 			on := c.On.Format(maintenance.DateLayout)
+			if c.HoursSince != nil || c.Hours != nil {
+				if err := saveHours(ctx, tx, id, bike, c); err != nil {
+					return err
+				}
+				if c.Remove || c.Km == nil {
+					continue
+				}
+			}
 			if c.Remove {
 				res, err := tx.ExecContext(ctx, "DELETE FROM odometers WHERE bike_id = ? AND read_on = ?", id, on)
 				if err != nil {
@@ -57,12 +68,15 @@ func (s *Store) SaveOdometers(ctx context.Context, changes []OdometerChange) err
 				}
 				continue
 			}
-			if err := (maintenance.Logged{Km: c.Km}).Validate(); err != nil {
+			if c.Km == nil {
+				return fmt.Errorf("the reading of %s needs km, or hours", bike)
+			}
+			if err := (maintenance.Logged{Km: *c.Km}).Validate(); err != nil {
 				return fmt.Errorf("%s: %w", bike, err)
 			}
 			if _, err := tx.ExecContext(ctx, `INSERT INTO odometers (bike_id, read_on, km, source) VALUES (?, ?, ?, ?)
 				ON CONFLICT (bike_id, read_on) DO UPDATE SET km = excluded.km, source = excluded.source`,
-				id, on, c.Km, strings.TrimSpace(c.Source)); err != nil {
+				id, on, *c.Km, strings.TrimSpace(c.Source)); err != nil {
 				return err
 			}
 		}
@@ -74,6 +88,48 @@ func (s *Store) SaveOdometers(ctx context.Context, changes []OdometerChange) err
 		}
 		return maintenance.NewClash(before, after)
 	})
+}
+
+func saveHours(ctx context.Context, tx *sql.Tx, bikeID int64, bike string, c OdometerChange) error {
+	if c.HoursSince == nil {
+		return fmt.Errorf("say since which day the hours of %s are, in hours_since", bike)
+	}
+	since, until := dateOrNil(c.HoursSince), dateOrNil(&c.On)
+	if c.Remove {
+		res, err := tx.ExecContext(ctx, "DELETE FROM ride_hours WHERE bike_id = ? AND since = ? AND until = ?", bikeID, since, until)
+		if err != nil {
+			return err
+		}
+		if n, err := res.RowsAffected(); err != nil || n == 0 {
+			return fmt.Errorf("riding hours of %s from %s to %s: %w", bike, since, until, ErrNotFound)
+		}
+		return nil
+	}
+	if c.Hours == nil {
+		return fmt.Errorf("the reading of %s has hours_since but no hours", bike)
+	}
+	if err := (maintenance.RideHours{Bike: bike, Since: *c.HoursSince, Until: c.On, Hours: *c.Hours}).Validate(); err != nil {
+		return fmt.Errorf("%s: %w", bike, err)
+	}
+	_, err := tx.ExecContext(ctx, `INSERT INTO ride_hours (bike_id, since, until, hours, source) VALUES (?, ?, ?, ?, ?)
+		ON CONFLICT (bike_id, since, until) DO UPDATE SET hours = excluded.hours, source = excluded.source`,
+		bikeID, since, until, *c.Hours, strings.TrimSpace(c.Source))
+	return err
+}
+
+// RideHours lists the saved riding hours of every bike, oldest first.
+func (s *Store) RideHours(ctx context.Context) ([]maintenance.RideHours, error) {
+	return collect(ctx, s.db, func(r *sql.Rows) (h maintenance.RideHours, err error) {
+		var since, until string
+		if err = r.Scan(&h.Bike, &since, &until, &h.Hours); err != nil {
+			return
+		}
+		if h.Since, err = time.Parse(maintenance.DateLayout, since); err != nil {
+			return
+		}
+		h.Until, err = time.Parse(maintenance.DateLayout, until)
+		return
+	}, "SELECT b.name, h.since, h.until, h.hours FROM ride_hours h JOIN bikes b ON b.id = h.bike_id ORDER BY b.name, h.since, h.until")
 }
 
 // KnownOdometers lists every odometer in the log: the saved readings, and those

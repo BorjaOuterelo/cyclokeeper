@@ -82,13 +82,19 @@ type partOut struct {
 	Seller         string           `json:"seller,omitempty"`
 	Set            string           `json:"set,omitempty"`
 	Notes          string           `json:"notes,omitempty"`
+	BoughtOn       string           `json:"bought_on,omitempty"`
+	WarrantyUntil  string           `json:"warranty_until,omitempty"`
+	BilledIn       *int64           `json:"billed_in,omitempty" jsonschema:"the service whose bill has its price"`
+	Serial         string           `json:"serial,omitempty"`
+	NumbersSaved   bool             `json:"numbers_saved,omitempty" jsonschema:"its serial number is saved; list_parts with numbers shows it"`
 	Services       []partServiceOut `json:"services,omitempty"`
 	Uses           []useOut         `json:"uses,omitempty"`
 }
 
 func (t *tools) toPartOut(p maintenance.Part, odometers maintenance.Odometers) partOut {
 	out := partOut{ID: p.ID, Type: p.Type, Name: p.Name, Brand: p.Brand, Model: p.Model, Where: "shelf",
-		ReplaceAfterKm: p.ReplaceKm, WeightKg: p.WeightKg, Price: p.Price, Seller: p.Seller, Set: p.Set, Notes: p.Notes, Days: daysOf(p, t.now())}
+		ReplaceAfterKm: p.ReplaceKm, WeightKg: p.WeightKg, Price: p.Price, Seller: p.Seller, Set: p.Set, Notes: p.Notes, Days: daysOf(p, t.now()),
+		BoughtOn: dateString(p.BoughtOn), WarrantyUntil: dateString(p.WarrantyUntil), BilledIn: p.BilledIn, NumbersSaved: p.Serial != ""}
 	if u, fitted := p.Fitted(); fitted {
 		out.Where = u.Bike
 	} else if p.Retired {
@@ -128,6 +134,7 @@ type listPartsIn struct {
 	Type           string       `json:"type,omitempty" jsonschema:"only this type, such as Chain or Rear Tire, or tyres for both, or the name of an Other part; the answer then also says how long past ones lasted"`
 	Odometers      []odometerIn `json:"odometers,omitempty" jsonschema:"current total km of a bike, if it is not saved with save_odometers"`
 	IncludeRetired bool         `json:"include_retired,omitempty" jsonschema:"also list retired parts"`
+	Numbers        bool         `json:"numbers,omitempty" jsonschema:"true to see serial numbers; only when the user asks for them"`
 }
 
 type lifeOut struct {
@@ -150,7 +157,7 @@ type listPartsOut struct {
 
 type checkedPartOut struct {
 	partOut
-	Warnings []string `json:"warnings,omitempty" jsonschema:"mistakes in the dates; tell the user and offer to correct them"`
+	Warnings []string `json:"warnings,omitempty" jsonschema:"possible mistakes in the dates or prices; tell the user and offer to correct them"`
 }
 
 // overlaps warns about parts that were on a bike at the same time as another of
@@ -219,6 +226,9 @@ func (t *tools) listParts(ctx context.Context, _ *mcp.CallToolRequest, in listPa
 			continue
 		}
 		o := t.toPartOut(p, odometers)
+		if in.Numbers {
+			o.Serial, o.NumbersSaved = p.Serial, false
+		}
 		o.Services = summarise(services, p.ID, o.TotalKm, t.now())
 		if _, err := p.Km(odometers); err != nil {
 			o.Missing = strings.Split(err.Error(), "\n")
@@ -318,12 +328,24 @@ type partDetails struct {
 	WeightKg       *float64 `json:"weight_kg,omitempty"`
 	Price          *float64 `json:"price,omitempty" jsonschema:"what the part cost"`
 	Seller         *string  `json:"seller,omitempty" jsonschema:"where the part was bought, such as a shop or website; always spell it the same way"`
+	BoughtOn       string   `json:"bought_on,omitempty" jsonschema:"day the part was bought, YYYY-MM-DD, if not the day it was fitted"`
+	BilledIn       *int64   `json:"billed_in,omitempty" jsonschema:"id of the service whose bill has the price of the part already, so that it counts once"`
+	WarrantyUntil  string   `json:"warranty_until,omitempty" jsonschema:"last day of the warranty of the part, YYYY-MM-DD"`
+	Serial         *string  `json:"serial,omitempty" jsonschema:"serial number"`
 	Set            *string  `json:"set,omitempty" jsonschema:"name of the parts that are swapped together, such as Winter wheels; empty string takes it out"`
 	ReplaceAfterKm *float64 `json:"replace_after_km,omitempty" jsonschema:"remind to replace it after this many km; 0 for never"`
 }
 
-func (d partDetails) change() store.PartChange {
-	return store.PartChange{Name: d.Name, Brand: d.Brand, Model: d.Model, Notes: d.Notes, WeightKg: d.WeightKg, ReplaceKm: d.ReplaceAfterKm, Price: d.Price, Seller: d.Seller, Set: d.Set}
+func (d partDetails) change(t *tools) (c store.PartChange, err error) {
+	c = store.PartChange{Name: d.Name, Brand: d.Brand, Model: d.Model, Notes: d.Notes, WeightKg: d.WeightKg, ReplaceKm: d.ReplaceAfterKm, Price: d.Price, Seller: d.Seller, Set: d.Set,
+		Serial: d.Serial, BilledIn: d.BilledIn}
+	if c.BoughtOn, err = t.optionalDate(d.BoughtOn); err != nil {
+		return c, fmt.Errorf("bought_on: %w", err)
+	}
+	if c.WarrantyUntil, err = anyDate(d.WarrantyUntil); err != nil {
+		return c, fmt.Errorf("warranty_until: %w", err)
+	}
+	return c, nil
 }
 
 type fitPartIn struct {
@@ -343,6 +365,7 @@ type fitPartIn struct {
 type fitPartOut struct {
 	Fitted   partOut  `json:"fitted"`
 	Replaced *partOut `json:"replaced,omitempty"`
+	Warnings []string `json:"warnings,omitempty" jsonschema:"ask the user about these"`
 }
 
 func (t *tools) fitPart(ctx context.Context, _ *mcp.CallToolRequest, in fitPartIn) (*mcp.CallToolResult, fitPartOut, error) {
@@ -350,7 +373,11 @@ func (t *tools) fitPart(ctx context.Context, _ *mcp.CallToolRequest, in fitPartI
 	if err != nil {
 		return nil, fitPartOut{}, err
 	}
-	f := store.Fit{Part: store.PartRef{ID: in.PartID, Type: in.Type, SameAs: in.SameAs, PartChange: in.change()},
+	details, err := in.change(t)
+	if err != nil {
+		return nil, fitPartOut{}, err
+	}
+	f := store.Fit{Part: store.PartRef{ID: in.PartID, Type: in.Type, SameAs: in.SameAs, PartChange: details},
 		Bike: in.Bike, OdometerKm: in.OdometerKm, Others: others, KeepPrevious: in.KeepPrevious, PreviousReason: string(in.Reason)}
 	if in.DateUnknown {
 		if in.Date != "" {
@@ -373,7 +400,8 @@ func (t *tools) fitPart(ctx context.Context, _ *mcp.CallToolRequest, in fitPartI
 		o := t.toPartOut(*old, nil)
 		out.Replaced = &o
 	}
-	return nil, out, nil
+	out.Warnings, err = t.billDoubts(ctx, p.ID)
+	return nil, out, err
 }
 
 type fitSetIn struct {
@@ -450,12 +478,15 @@ type addPastPartIn struct {
 }
 
 func (t *tools) addPastPart(ctx context.Context, _ *mcp.CallToolRequest, in addPastPartIn) (*mcp.CallToolResult, checkedPartOut, error) {
-	u := store.PastUse{Part: store.PartRef{ID: in.PartID, Type: in.Type, PartChange: in.change()}, Bike: in.Bike, DistanceKm: in.DistanceKm, Reason: string(in.Reason)}
+	details, err := in.change(t)
+	if err != nil {
+		return nil, checkedPartOut{}, err
+	}
+	u := store.PastUse{Part: store.PartRef{ID: in.PartID, Type: in.Type, PartChange: details}, Bike: in.Bike, DistanceKm: in.DistanceKm, Reason: string(in.Reason)}
 	if in.PartID == 0 {
 		retired := !in.Keep
 		u.Part.Retired = &retired
 	}
-	var err error
 	if u.FittedOn, err = t.optionalDate(in.FittedOn); err != nil {
 		return nil, checkedPartOut{}, err
 	}
@@ -503,8 +534,12 @@ func (t *tools) importParts(ctx context.Context, _ *mcp.CallToolRequest, in impo
 		case l.DistanceKm == nil && !l.Spare:
 			return nil, listPartsOut{}, fmt.Errorf("line %d needs distance_km, or spare if it is new and was never on a bike", i+1)
 		}
+		details, err := l.change(t)
+		if err != nil {
+			return nil, listPartsOut{}, fmt.Errorf("line %d: %w", i+1, err)
+		}
 		p := store.ImportedPart{Current: l.Current, Spare: l.Spare, PastUse: store.PastUse{
-			Part: store.PartRef{Type: l.Type, PartChange: l.change()}, DistanceKm: deref(l.DistanceKm), Reason: string(l.Reason)}}
+			Part: store.PartRef{Type: l.Type, PartChange: details}, DistanceKm: deref(l.DistanceKm), Reason: string(l.Reason)}}
 		retired := !l.Current && !l.Keep && !l.Spare
 		p.Part.Retired = &retired
 		if p.FittedOn, err = t.optionalDate(l.FittedOn); err != nil {
@@ -569,11 +604,21 @@ type updatePartIn struct {
 	Clear []clearPart `json:"clear,omitempty" jsonschema:"fields to empty"`
 }
 
-func (t *tools) updatePart(ctx context.Context, _ *mcp.CallToolRequest, in updatePartIn) (*mcp.CallToolResult, partOut, error) {
-	c := in.change()
+func (t *tools) updatePart(ctx context.Context, _ *mcp.CallToolRequest, in updatePartIn) (*mcp.CallToolResult, checkedPartOut, error) {
+	c, err := in.change(t)
+	if err != nil {
+		return nil, checkedPartOut{}, err
+	}
 	c.Retired, c.Clear = in.Retired, texts(in.Clear)
 	p, err := t.store.UpdatePart(ctx, in.PartID, c)
-	return nil, t.toPartOut(p, nil), err
+	if err != nil {
+		return nil, checkedPartOut{}, err
+	}
+	out := checkedPartOut{partOut: t.toPartOut(p, nil)}
+	if in.Price != nil || in.BilledIn != nil { // else it is not about money
+		out.Warnings, err = t.billDoubts(ctx, p.ID)
+	}
+	return nil, out, err
 }
 
 type mergePartsIn struct {

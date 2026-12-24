@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"errors"
-	"fmt"
 	"slices"
 	"time"
 
@@ -14,11 +13,13 @@ import (
 )
 
 type readingIn struct {
-	Bike   string   `json:"bike" jsonschema:"bike name from list_jobs"`
-	Km     *float64 `json:"km,omitempty" jsonschema:"total distance on the bike, in km"`
-	Date   string   `json:"date,omitempty" jsonschema:"day it showed that, YYYY-MM-DD; today if omitted"`
-	Source string   `json:"source,omitempty" jsonschema:"where it comes from, such as a ride app, a bike computer or the user"`
-	Remove bool     `json:"remove,omitempty" jsonschema:"true removes the reading of that day"`
+	Bike       string   `json:"bike" jsonschema:"bike name from list_jobs"`
+	Km         *float64 `json:"km,omitempty" jsonschema:"total distance on the bike, in km"`
+	Hours      *float64 `json:"hours,omitempty" jsonschema:"only if a job asks for riding hours: the moving time of all rides on the bike after hours_since, up to and including date. The saved hours add up, so give only the new ones"`
+	HoursSince string   `json:"hours_since,omitempty" jsonschema:"with hours: the day that the job asks from, YYYY-MM-DD"`
+	Date       string   `json:"date,omitempty" jsonschema:"day it showed that, YYYY-MM-DD; today if omitted"`
+	Source     string   `json:"source,omitempty" jsonschema:"where it comes from, such as a ride app, a bike computer or the user"`
+	Remove     bool     `json:"remove,omitempty" jsonschema:"true removes the km of that day or, with hours_since, the hours"`
 }
 
 type saveOdometersIn struct {
@@ -41,11 +42,12 @@ func toReadingsOut(in []maintenance.Logged) []readingOut {
 }
 
 type saveOdometersOut struct {
-	Odometers []readingOut `json:"odometers" jsonschema:"the latest saved reading of each bike"`
-	Due       []dueOut     `json:"due" jsonschema:"every job that is not fine with these readings, most urgent first, so there is no need for list_due"`
-	Fine      int          `json:"fine" jsonschema:"how many other jobs are fine"`
-	Advice    []adviceOut  `json:"advice,omitempty" jsonschema:"advice from past services, still open"`
-	Warnings  []string     `json:"warnings,omitempty" jsonschema:"odometers in the log that contradict each other; tell the user and offer to correct the wrong one"`
+	Odometers  []readingOut `json:"odometers" jsonschema:"the latest saved reading of each bike"`
+	Due        []dueOut     `json:"due" jsonschema:"every job that is not fine with these readings, most urgent first, so there is no need for list_due"`
+	Fine       int          `json:"fine" jsonschema:"how many other jobs are fine"`
+	Advice     []adviceOut  `json:"advice,omitempty" jsonschema:"advice from past services, still open"`
+	Warranties []string     `json:"warranties_ending,omitempty" jsonschema:"warranties that end within a month; tell the user, in case there is something to claim"`
+	Warnings   []string     `json:"warnings,omitempty" jsonschema:"odometers in the log that contradict each other; tell the user and offer to correct the wrong one"`
 	askOut
 }
 
@@ -59,13 +61,11 @@ func (t *tools) saveOdometers(ctx context.Context, _ *mcp.CallToolRequest, in sa
 		if err != nil {
 			return nil, saveOdometersOut{}, err
 		}
-		c := store.OdometerChange{Bike: r.Bike, On: on, Source: r.Source, Remove: r.Remove}
-		if r.Km != nil {
-			c.Km = *r.Km
-		} else if !r.Remove {
-			return nil, saveOdometersOut{}, fmt.Errorf("the reading of %s needs km", r.Bike)
+		since, err := t.optionalDate(r.HoursSince)
+		if err != nil {
+			return nil, saveOdometersOut{}, err
 		}
-		changes = append(changes, c)
+		changes = append(changes, store.OdometerChange{Bike: r.Bike, On: on, Km: r.Km, Hours: r.Hours, HoursSince: since, Source: r.Source, Remove: r.Remove})
 	}
 	if err := t.store.SaveOdometers(ctx, changes); err != nil {
 		return nil, saveOdometersOut{}, err
@@ -86,7 +86,7 @@ func (t *tools) saveOdometers(ctx context.Context, _ *mcp.CallToolRequest, in sa
 		return nil, saveOdometersOut{}, err
 	}
 	due := l.answer(nil)
-	out := saveOdometersOut{Odometers: toReadingsOut(latest), Due: []dueOut{}, Advice: due.Advice, askOut: due.askOut}
+	out := saveOdometersOut{Odometers: toReadingsOut(latest), Due: []dueOut{}, Advice: due.Advice, Warranties: due.Warranties, askOut: due.askOut}
 	for _, d := range due.Jobs {
 		if d.Status == string(maintenance.OK) {
 			out.Fine++
@@ -103,7 +103,10 @@ func (t *tools) saveOdometers(ctx context.Context, _ *mcp.CallToolRequest, in sa
 func savedWarnings(changes []store.OdometerChange, log []maintenance.Logged) []string {
 	var saved []maintenance.Logged
 	for _, c := range changes {
-		saved = append(saved, maintenance.Logged{Bike: c.Bike, Km: c.Km, On: &c.On})
+		if c.Km == nil || c.Remove {
+			continue
+		}
+		saved = append(saved, maintenance.Logged{Bike: c.Bike, Km: *c.Km, On: &c.On})
 	}
 	found := maintenance.ClashesWith(saved, log)
 	for _, l := range saved {
@@ -137,8 +140,16 @@ type monthOut struct {
 	To    string  `json:"to"`
 }
 
+type hoursOut struct {
+	Bike  string  `json:"bike"`
+	Since string  `json:"hours_since"`
+	Until string  `json:"date"`
+	Hours float64 `json:"hours"`
+}
+
 type odometersOut struct {
 	Odometers []readingOut `json:"odometers"`
+	Hours     []hoursOut   `json:"hours,omitempty" jsonschema:"riding hours after one day, up to and including another"`
 	Months    []monthOut   `json:"months,omitempty" jsonschema:"km of each month, newest first, also from the odometers of services and parts"`
 }
 
@@ -161,6 +172,15 @@ func (t *tools) listOdometers(ctx context.Context, _ *mcp.CallToolRequest, in li
 		return nil, odometersOut{}, err
 	}
 	out := odometersOut{Odometers: toReadingsOut(found)}
+	hours, err := t.store.RideHours(ctx)
+	if err != nil {
+		return nil, out, err
+	}
+	for _, h := range hours {
+		if (in.Bike == "" || key(h.Bike) == key(in.Bike)) && (since == nil || !h.Until.Before(*since)) {
+			out.Hours = append(out.Hours, hoursOut{h.Bike, dateString(&h.Since), dateString(&h.Until), *round(h.Hours)})
+		}
+	}
 	log, err := t.store.KnownOdometers(ctx)
 	for _, b := range bikes {
 		if in.Bike != "" && key(b.Name) != key(in.Bike) {

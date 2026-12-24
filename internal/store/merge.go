@@ -55,6 +55,7 @@ func (s *Store) MergeParts(ctx context.Context, into int64, others []int64, job 
 		if _, err := upsertPart(ctx, tx, PartRef{ID: into, PartChange: PartChange{
 			Brand: &merged.Brand, Model: &merged.Model, Notes: &merged.Notes, Set: &merged.Set, Seller: &merged.Seller,
 			WeightKg: &merged.WeightKg, ReplaceKm: &merged.ReplaceKm, Price: merged.Price, Retired: &merged.Retired,
+			Serial: &merged.Serial, BoughtOn: merged.BoughtOn, WarrantyUntil: merged.WarrantyUntil, BilledIn: merged.BilledIn,
 		}}); err != nil {
 			return err
 		}
@@ -85,7 +86,7 @@ func combine(parts []maintenance.Part) (maintenance.Part, error) {
 			continue
 		}
 		// Details of the first part win.
-		for dst, v := range map[*string]string{&m.Brand: p.Brand, &m.Model: p.Model, &m.Set: p.Set, &m.Seller: p.Seller} {
+		for dst, v := range map[*string]string{&m.Brand: p.Brand, &m.Model: p.Model, &m.Set: p.Set, &m.Seller: p.Seller, &m.Serial: p.Serial} {
 			if *dst == "" {
 				*dst = v
 			}
@@ -99,9 +100,11 @@ func combine(parts []maintenance.Part) (maintenance.Part, error) {
 		if m.ReplaceKm == 0 {
 			m.ReplaceKm = p.ReplaceKm
 		}
-		if m.Price == nil {
-			m.Price = p.Price
+		if m.Price == nil { // the bill goes with the price
+			m.Price, m.BilledIn = p.Price, p.BilledIn
 		}
+		m.BoughtOn = cmp.Or(m.BoughtOn, p.BoughtOn)
+		m.WarrantyUntil = cmp.Or(m.WarrantyUntil, p.WarrantyUntil)
 	}
 	if onBike > 1 {
 		return m, errors.New("two of these parts are on a bike now, so they cannot be the same one")
