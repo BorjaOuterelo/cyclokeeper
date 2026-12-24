@@ -93,6 +93,12 @@ The answer has the average, the shortest and the longest, in km and days. Only p
 
 Every part gets a permanent number, such as #12, so two chains of the same model never get mixed up. Note the price and the seller to remember what you paid and where to order it again. Say why a part came off, and later you can ask how long your tyres last.
 
+Bought a spare? Say which bike it is for, and it waits on the shelf until you fit it. When the one on the bike is due, the answer names it:
+
+> I bought a new chain for the road bike, 32 euros. Keep it as a spare.
+
+There are types for the usual parts, from bar tape to motor battery. For anything else, such as a bell or a child seat, say what it is.
+
 ### Quick top-ups and spares
 
 Wax from a bottle in the middle of a trip helps, but it isn't a full waxing. Say how far it carries you:
@@ -197,7 +203,7 @@ In an assistant that can run scheduled tasks with your connectors, schedule this
 | `fit_part` | Puts a part on, taking off the one it replaces |
 | `fit_set` | Swaps a whole set, such as winter wheels, or puts one together |
 | `remove_part` | Takes a part off |
-| `import_parts` | Brings in a whole parts list |
+| `import_parts` | Brings in a whole parts list, or a new spare for the shelf |
 | `add_past_part` | Records a part's earlier use |
 | `update_part` | Changes a part's details, set or replacement reminder |
 | `correct_use` | Corrects the dates or km of a part on a bike |
@@ -228,6 +234,12 @@ Cyclokeeper also serves its guides as a skill, `bike-maintenance`, through MCP's
 | `TZ` | UTC | Time zone that decides what "today" is |
 
 All data is in that one database file. Cyclokeeper copies it once a day and before each upgrade, and keeps two weeks of daily copies. They are on the same disk, so include the folder in your own backups. To restore one, stop the container, put the copy in place of the database file and start it again.
+
+To take everything out in an open format, export it. The file has one list for each table, as JSON:
+
+```sh
+docker exec cyclokeeper /cyclokeeper export > cyclokeeper.json
+```
 
 ## Updates
 

@@ -18,6 +18,9 @@ type Share struct {
 	Bike, With, PartType string
 }
 
+// Many different things are Other, so nothing can go by that type alone.
+var errNotOther = errors.New("this goes by the type of part, and Other parts have nothing in common; use a type of its own, or count the km of the bike")
+
 // Shares lists what is shared.
 func (s *Store) Shares(ctx context.Context) ([]Share, error) {
 	return listShares(ctx, s.db)
@@ -56,6 +59,9 @@ func (s *Store) ShareParts(ctx context.Context, bike, with string, types []strin
 			if kind, err = maintenance.ParsePartType(kind); err != nil {
 				return err
 			}
+			if kind == maintenance.Other {
+				return errNotOther
+			}
 			shares, err := listShares(ctx, tx)
 			if err != nil {
 				return err
@@ -77,7 +83,7 @@ func (s *Store) ShareParts(ctx context.Context, bike, with string, types []strin
 			if known {
 				continue
 			}
-			if own, err := fittedPart(ctx, tx, with, kind); err != nil {
+			if own, err := fittedPart(ctx, tx, with, maintenance.Slot{Type: kind}); err != nil {
 				return err
 			} else if own != nil {
 				return fmt.Errorf("%s has its own %s, %s; remove it first", with, strings.ToLower(kind), own.Label())
@@ -85,7 +91,7 @@ func (s *Store) ShareParts(ctx context.Context, bike, with string, types []strin
 			if _, err := tx.ExecContext(ctx, "INSERT INTO shares (part_type, bike_id, with_id) VALUES (?, ?, ?)", kind, bikeID, withID); err != nil {
 				return err
 			}
-			part, err := fittedPart(ctx, tx, bike, kind)
+			part, err := fittedPart(ctx, tx, bike, maintenance.Slot{Type: kind})
 			if err != nil {
 				return err
 			}
@@ -139,7 +145,7 @@ func (s *Store) StopSharing(ctx context.Context, bike, with string, types []stri
 			if !shared[kind] {
 				return fmt.Errorf("%s does not share its %s with %s", bike, strings.ToLower(kind), with)
 			}
-			part, err := fittedPart(ctx, tx, bike, kind)
+			part, err := fittedPart(ctx, tx, bike, maintenance.Slot{Type: kind})
 			if err != nil {
 				return err
 			}

@@ -219,7 +219,7 @@ func attachPart(ctx context.Context, tx *sql.Tx, partType string, v maintenance.
 		if partType != "" && p.Type != partType {
 			return fmt.Errorf("%s is not a %s", p.Label(), strings.ToLower(partType))
 		}
-	} else if p, err = fittedPart(ctx, tx, v.Bike, partType); err != nil {
+	} else if p, err = fittedPart(ctx, tx, v.Bike, maintenance.Slot{Type: partType}); err != nil {
 		return err
 	} else if p == nil {
 		return fmt.Errorf("no %s is fitted to %s; use fit_part first or give part_id", strings.ToLower(partType), v.Bike)

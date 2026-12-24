@@ -294,14 +294,21 @@ func (l *logbook) partJobDue(j maintenance.Job, ahead *forecast) dueOut {
 		d.LastDone = rec.last.DoneOn.Format(maintenance.DateLayout)
 	}
 	l.evaluatePart(&d, j, part, rec, ahead)
-	for _, p := range l.parts {
-		_, fitted := p.Fitted()
-		if fitted || p.Retired || p.Type != j.PartType || !slices.ContainsFunc(p.Uses, func(u maintenance.Use) bool { return u.Bike == j.Bike }) {
-			continue
-		}
+	for _, p := range l.spares(j.Bike, part.Slot()) {
 		d.Spares = append(d.Spares, maintenance.Spare(j, p, l.partRecords[partJob{p.ID, key(j.Name)}].last, l.today))
 	}
 	return d
+}
+
+// spares are the parts on the shelf that could take a place on a bike.
+func (l *logbook) spares(bike string, slot maintenance.Slot) []maintenance.Part {
+	var out []maintenance.Part
+	for _, p := range l.parts {
+		if p.Slot() == slot && p.SpareFor(bike) {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 func (l *logbook) evaluatePart(d *dueOut, j maintenance.Job, p maintenance.Part, rec partRecord, ahead *forecast) {
@@ -323,6 +330,9 @@ func (l *logbook) replacementsDue(ahead *forecast) []dueOut {
 		j := maintenance.Job{Bike: u.Bike, Name: "Replace " + strings.ToLower(p.Type), EveryKm: p.ReplaceKm}
 		d := dueOut{Bike: u.Bike, Job: j.Name, Part: p.Label(), Notes: p.Notes}
 		l.evaluatePart(&d, j, p, partRecord{}, ahead)
+		for _, spare := range l.spares(u.Bike, p.Slot()) {
+			d.Spares = append(d.Spares, spare.OnShelf())
+		}
 		out = append(out, d)
 	}
 	return out

@@ -27,6 +27,7 @@ func (withKey) RoundTrip(r *http.Request) (*http.Response, error) {
 
 func start(t *testing.T) (*httptest.Server, *time.Time) {
 	t.Helper()
+	t.Parallel() // each test has a database of its own
 	db, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "t.db"), "")
 	if err != nil {
 		t.Fatal(err)

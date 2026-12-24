@@ -107,7 +107,7 @@ func fitOne(ctx context.Context, tx *sql.Tx, f Fit) (fitted maintenance.Part, re
 			return fitted, nil, err
 		}
 	}
-	old, err := fittedPart(ctx, tx, bike, part.Type)
+	old, err := fittedPart(ctx, tx, bike, part.Slot())
 	if err != nil {
 		return fitted, nil, err
 	}
@@ -183,7 +183,7 @@ func (s *Store) FitSet(ctx context.Context, f SetFit) (fitted, removed []mainten
 		if err != nil {
 			return err
 		}
-		member := map[string]maintenance.Part{} // by type
+		member := map[maintenance.Slot]maintenance.Part{}
 		var known []string
 		for _, p := range all {
 			if p.Set != "" && !slices.Contains(known, p.Set) {
@@ -192,10 +192,10 @@ func (s *Store) FitSet(ctx context.Context, f SetFit) (fitted, removed []mainten
 			if !strings.EqualFold(p.Set, set) {
 				continue
 			}
-			if twin, ok := member[p.Type]; ok {
+			if twin, ok := member[p.Slot()]; ok {
 				return fmt.Errorf("set %q has two of the same type: %s and %s", set, twin.Label(), p.Label())
 			}
-			member[p.Type] = p
+			member[p.Slot()] = p
 		}
 		if len(member) == 0 {
 			return fmt.Errorf("set %q: %w; known sets: %s", set, ErrNotFound, strings.Join(known, ", "))
@@ -203,13 +203,13 @@ func (s *Store) FitSet(ctx context.Context, f SetFit) (fitted, removed []mainten
 		onBike := func(p maintenance.Part) bool { u, ok := p.Fitted(); return ok && u.Bike == bike }
 		leaving := map[string]bool{} // sets that come off
 		for _, p := range all {
-			if m, ok := member[p.Type]; ok && onBike(p) && m.ID != p.ID && p.Set != "" {
+			if m, ok := member[p.Slot()]; ok && onBike(p) && m.ID != p.ID && p.Set != "" {
 				leaving[strings.ToLower(p.Set)] = true
 			}
 		}
 		now := withBike(others, bike, &odometerKm)
 		for _, p := range all {
-			m, replacedByMember := member[p.Type]
+			m, replacedByMember := member[p.Slot()]
 			comesOff := (replacedByMember && m.ID != p.ID) || leaving[strings.ToLower(p.Set)]
 			if !onBike(p) || strings.EqualFold(p.Set, set) || !comesOff {
 				continue
@@ -224,7 +224,7 @@ func (s *Store) FitSet(ctx context.Context, f SetFit) (fitted, removed []mainten
 			removed = append(removed, *off)
 		}
 		for _, p := range all {
-			if member[p.Type].ID != p.ID || onBike(p) {
+			if member[p.Slot()].ID != p.ID || onBike(p) {
 				continue
 			}
 			f, _, err := fitOne(ctx, tx, Fit{Part: PartRef{ID: p.ID}, Bike: bike, On: &on, OdometerKm: odometerKm, Others: others})
@@ -306,6 +306,7 @@ func addPast(ctx context.Context, tx *sql.Tx, u PastUse) (out maintenance.Part, 
 type ImportedPart struct {
 	PastUse      // the bike is filled in by ImportParts
 	Current bool // on the bike now, having done DistanceKm
+	Spare   bool // new on the shelf, and never on a bike
 }
 
 // ImportParts brings in a whole list for one bike, or nothing if a line is wrong.
@@ -330,6 +331,9 @@ func (s *Store) ImportParts(ctx context.Context, bike string, odometerKm float64
 }
 
 func importOne(ctx context.Context, tx *sql.Tx, l ImportedPart, odometerKm float64, others maintenance.Odometers) (maintenance.Part, error) {
+	if l.Spare {
+		return addSpare(ctx, tx, l)
+	}
 	if !l.Current {
 		return addPast(ctx, tx, l.PastUse)
 	}
@@ -343,13 +347,38 @@ func importOne(ctx context.Context, tx *sql.Tx, l ImportedPart, odometerKm float
 	if err != nil {
 		return maintenance.Part{}, err
 	}
-	if there, err := fittedPart(ctx, tx, l.Bike, kind); err != nil {
+	place := maintenance.Part{Type: kind, Name: deref(l.Part.Name)}.Slot()
+	if there, err := fittedPart(ctx, tx, l.Bike, place); err != nil {
 		return maintenance.Part{}, err
 	} else if there != nil {
 		return *there, fmt.Errorf("%s is already on the bike", there.Label())
 	}
 	p, _, err := fitOne(ctx, tx, Fit{Part: l.Part, Bike: l.Bike, On: l.FittedOn, OdometerKm: odometerKm - l.DistanceKm, Others: others})
 	return p, err
+}
+
+func addSpare(ctx context.Context, tx *sql.Tx, l ImportedPart) (out maintenance.Part, err error) {
+	if l.Current || l.DistanceKm != 0 || l.FittedOn != nil || l.RemovedOn != nil || l.Reason != "" {
+		return out, errors.New("a new spare was never on a bike, so it has no km, dates or reason")
+	}
+	bikeID, _, err := findBike(ctx, tx, l.Bike)
+	if err != nil {
+		return out, err
+	}
+	retired := false
+	l.Part.Retired = &retired
+	part, err := upsertPart(ctx, tx, l.Part)
+	if err != nil {
+		return out, err
+	}
+	if _, err := tx.ExecContext(ctx, "UPDATE parts SET for_bike_id = ? WHERE id = ?", bikeID, part.ID); err != nil {
+		return out, err
+	}
+	p, err := onePart(ctx, tx, part.ID)
+	if err != nil {
+		return out, err
+	}
+	return *p, nil
 }
 
 func deref(s *string) string {
@@ -589,13 +618,14 @@ func closeUse(ctx context.Context, tx *sql.Tx, p maintenance.Part, u maintenance
 	return err
 }
 
-func fittedPart(ctx context.Context, tx *sql.Tx, bike, kind string) (*maintenance.Part, error) {
+func fittedPart(ctx context.Context, tx *sql.Tx, bike string, slot maintenance.Slot) (*maintenance.Part, error) {
 	parts, err := loadParts(ctx, tx, `WHERE p.type = ? AND p.id IN (
-		SELECT u.part_id FROM part_uses u JOIN bikes b ON b.id = u.bike_id WHERE u.distance_km IS NULL AND NOT u.borrowed AND b.name = ?)`, kind, bike)
-	if err != nil || len(parts) == 0 {
+		SELECT u.part_id FROM part_uses u JOIN bikes b ON b.id = u.bike_id WHERE u.distance_km IS NULL AND NOT u.borrowed AND b.name = ?)`, slot.Type, bike)
+	i := slices.IndexFunc(parts, func(p maintenance.Part) bool { return p.Slot() == slot })
+	if err != nil || i < 0 {
 		return nil, err
 	}
-	return &parts[0], nil
+	return &parts[i], nil
 }
 
 func onePart(ctx context.Context, q querier, id int64) (*maintenance.Part, error) {
@@ -611,9 +641,10 @@ func onePart(ctx context.Context, q querier, id int64) (*maintenance.Part, error
 
 func loadParts(ctx context.Context, q querier, where string, args ...any) ([]maintenance.Part, error) {
 	parts, err := collect(ctx, q, func(r *sql.Rows) (p maintenance.Part, err error) {
-		err = r.Scan(&p.ID, &p.Type, &p.Name, &p.Brand, &p.Model, &p.Notes, &p.WeightKg, &p.ReplaceKm, &p.Retired, &p.Price, &p.Set, &p.Seller)
+		err = r.Scan(&p.ID, &p.Type, &p.Name, &p.Brand, &p.Model, &p.Notes, &p.WeightKg, &p.ReplaceKm, &p.Retired, &p.Price, &p.Set, &p.Seller, &p.ForBike)
 		return
-	}, `SELECT p.id, p.type, p.name, p.brand, p.model, p.notes, p.weight_kg, p.replace_km, p.retired, p.price, p.set_name, p.seller
+	}, `SELECT p.id, p.type, p.name, p.brand, p.model, p.notes, p.weight_kg, p.replace_km, p.retired, p.price, p.set_name, p.seller,
+			coalesce((SELECT name FROM bikes WHERE id = p.for_bike_id), '')
 		FROM parts p `+where+` ORDER BY p.type, p.id`, args...)
 	if err != nil {
 		return nil, err

@@ -44,7 +44,7 @@ func Overlaps(parts []Part) []Overlap {
 	var out []Overlap
 	for i, a := range all {
 		for _, b := range all[i+1:] {
-			if a.part.Type != b.part.Type || a.Bike != b.Bike {
+			if a.part.Slot() != b.part.Slot() || a.Bike != b.Bike {
 				continue
 			}
 			from, until := *a.FittedOn, a.RemovedOn

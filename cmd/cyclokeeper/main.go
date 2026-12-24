@@ -32,8 +32,10 @@ func main() {
 			return
 		case "healthcheck":
 			run = healthcheck
+		case "export":
+			run = export
 		default:
-			fmt.Fprintln(os.Stderr, "usage: cyclokeeper [version|healthcheck]")
+			fmt.Fprintln(os.Stderr, "usage: cyclokeeper [version|healthcheck|export]")
 			os.Exit(2)
 		}
 	}
@@ -48,12 +50,20 @@ func main() {
 
 func addr() string { return cmp.Or(os.Getenv("CYCLOKEEPER_ADDR"), ":8080") }
 
+func database() string { return cmp.Or(os.Getenv("CYCLOKEEPER_DB"), "cyclokeeper.db") }
+
+// export writes the whole log to the standard output, for a backup that needs no
+// Cyclokeeper to read it, or to move elsewhere.
+func export(ctx context.Context, _ *slog.Logger) error {
+	return store.Export(ctx, database(), os.Stdout)
+}
+
 func serve(ctx context.Context, log *slog.Logger) (err error) {
 	key := os.Getenv("CYCLOKEEPER_KEY")
 	if len(key) < server.MinKeyLength {
 		return fmt.Errorf("CYCLOKEEPER_KEY must be at least %d characters; create one with: openssl rand -hex 32", server.MinKeyLength)
 	}
-	path := cmp.Or(os.Getenv("CYCLOKEEPER_DB"), "cyclokeeper.db")
+	path := database()
 	backups := cmp.Or(os.Getenv("CYCLOKEEPER_BACKUPS"), filepath.Join(filepath.Dir(path), "backups"))
 	if backups == "off" {
 		backups = ""

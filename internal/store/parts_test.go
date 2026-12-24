@@ -291,7 +291,7 @@ func TestWheelSets(t *testing.T) {
 	if on, off, err = s.FitSet(ctx, SetFit{Set: "Summer", Bike: "Road", On: mar, OdometerKm: 1200}); err != nil || len(on) != 3 || len(off) != 2 {
 		t.Errorf("back to summer: on = %+v, off = %+v, %v", on, off, err)
 	}
-	chain, _ := fittedPart(ctx, mustTx(t, s), "Road", "Chain")
+	chain, _ := fittedPart(ctx, mustTx(t, s), "Road", maintenance.Slot{Type: "Chain"})
 	if chain == nil {
 		t.Error("the chain is in no set and stays")
 	}

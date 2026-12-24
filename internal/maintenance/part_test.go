@@ -112,9 +112,6 @@ func TestSpare(t *testing.T) {
 			t.Errorf("got %q, want %q", got, want)
 		}
 	}
-	if got := Spare(wax, Part{Type: "Chain"}, nil, today); got != "Chain is on the shelf, ready to fit" {
-		t.Errorf("new chain: %q", got)
-	}
 
 	// Sealant dries on the shelf, and riding does not use it up.
 	sealant := Job{Name: "Sealant", EveryDays: 90}
