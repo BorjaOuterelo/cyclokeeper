@@ -49,6 +49,14 @@ func TestExpensesCountEachAmountOnce(t *testing.T) {
 	}
 }
 
+func TestSharedPartIsPaidForItsOwnBike(t *testing.T) {
+	uses := []Use{{Bike: "Trainer", Borrowed: true, FittedOn: d("2026-01-15"), FittedKm: p(0)}, {Bike: "Road", FittedOn: d("2026-01-15"), FittedKm: p(1)}}
+	got := Expenses(nil, nil, []Part{{ID: 1, Type: "Chain", Price: p(30), Uses: uses}}, nil)
+	if len(got) != 1 || got[0].Bike != "Road" {
+		t.Errorf("expenses = %+v", got)
+	}
+}
+
 func TestBillDoubts(t *testing.T) {
 	one, two := int64(1), int64(2)
 	visits := []Visit{

@@ -58,8 +58,9 @@ func Expenses(bikes []Bike, visits []Visit, parts []Part, entries []Entry) []Exp
 		}
 		e := Expense{On: p.BoughtOn, Bike: p.ForBike, Kind: PartBought, What: p.Label(), Amount: p.Price}
 		if len(p.Uses) > 0 {
-			e.Bike = p.Uses[0].Bike
-			e.On = cmp.Or(e.On, p.Uses[0].FittedOn)
+			first := p.Uses[max(0, slices.IndexFunc(p.Uses, func(u Use) bool { return !u.Borrowed }))]
+			e.Bike = first.Bike
+			e.On = cmp.Or(e.On, first.FittedOn)
 		}
 		original := e.On == nil || (bought[e.Bike] != nil && !e.On.After(*bought[e.Bike]))
 		if e.Amount == nil && original {

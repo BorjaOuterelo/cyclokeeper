@@ -84,6 +84,7 @@ func (v *Visit) Check() error {
 
 // Repeats names the work of a visit that another one on the same bike and day
 // has too. It may have been logged twice, which spoils costs and statistics.
+// Work without a part may have been on any.
 func (v Visit) Repeats(others []Visit) []string {
 	var out []string
 	for _, w := range v.Work {
@@ -104,7 +105,7 @@ func (w Work) same(o Work) bool {
 		return *id
 	}
 	title := func(w Work) string { return strings.ToLower(strings.TrimSpace(w.Title)) }
-	return strings.EqualFold(w.Job, o.Job) && title(w) == title(o) && w.TopUp == o.TopUp && part(w.PartID) == part(o.PartID)
+	return strings.EqualFold(strings.TrimSpace(w.Job), o.Job) && title(w) == title(o) && w.TopUp == o.TopUp && (w.PartID == nil || *w.PartID == part(o.PartID))
 }
 
 // Titled says if this is one-off work whose title means the same as a name.

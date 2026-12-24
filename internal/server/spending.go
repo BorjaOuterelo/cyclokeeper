@@ -12,7 +12,7 @@ import (
 )
 
 type spendingIn struct {
-	Bike string `json:"bike,omitempty" jsonschema:"bike name from list_jobs; all together if omitted"`
+	Bike string `json:"bike,omitempty" jsonschema:"the bike's name in the log; all together if omitted"`
 	Year int    `json:"year,omitempty" jsonschema:"only this year, with each amount behind it"`
 }
 

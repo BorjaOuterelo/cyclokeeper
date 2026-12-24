@@ -13,7 +13,7 @@ import (
 )
 
 type readingIn struct {
-	Bike       string   `json:"bike" jsonschema:"bike name from list_jobs"`
+	Bike       string   `json:"bike" jsonschema:"the bike's name in the log"`
 	Km         *float64 `json:"km,omitempty" jsonschema:"total distance on the bike, in km"`
 	Hours      *float64 `json:"hours,omitempty" jsonschema:"only if a job asks for riding hours: the moving time of all rides on the bike after hours_since, up to and including date. The saved hours add up, so give only the new ones"`
 	HoursSince string   `json:"hours_since,omitempty" jsonschema:"with hours: the day that the job asks from, YYYY-MM-DD"`
@@ -128,7 +128,7 @@ func clashTexts(found []maintenance.Clash) []string {
 }
 
 type listOdometersIn struct {
-	Bike  string `json:"bike,omitempty" jsonschema:"bike name from list_jobs; all if omitted"`
+	Bike  string `json:"bike,omitempty" jsonschema:"the bike's name in the log; all if omitted"`
 	Since string `json:"since,omitempty" jsonschema:"first day, YYYY-MM-DD"`
 }
 

@@ -18,7 +18,7 @@ type weather struct {
 }
 
 type rideIn struct {
-	Bike    string   `json:"bike,omitempty" jsonschema:"bike name from list_jobs; required for a new ride, like date and km"`
+	Bike    string   `json:"bike,omitempty" jsonschema:"the bike's name in the log; required for a new ride, like date and km"`
 	Date    string   `json:"date,omitempty" jsonschema:"day of the ride, YYYY-MM-DD"`
 	Km      *float64 `json:"km,omitempty" jsonschema:"distance of this ride, in km"`
 	Hours   float64  `json:"hours,omitempty" jsonschema:"moving time, in hours"`
@@ -88,7 +88,7 @@ func (t *tools) saveRides(ctx context.Context, _ *mcp.CallToolRequest, in saveRi
 
 type listRidesIn struct {
 	Limit int    `json:"limit,omitempty" jsonschema:"how many to return, newest first; 100 if omitted"`
-	Bike  string `json:"bike,omitempty" jsonschema:"bike name from list_jobs; all if omitted"`
+	Bike  string `json:"bike,omitempty" jsonschema:"the bike's name in the log; all if omitted"`
 	Since string `json:"since,omitempty" jsonschema:"first day, YYYY-MM-DD"`
 }
 

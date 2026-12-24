@@ -49,7 +49,7 @@ func toBikeOut(b store.Bike, numbers bool) bikeOut {
 }
 
 type saveBikeIn struct {
-	Bike          string      `json:"bike" jsonschema:"bike name from list_jobs; for a new bike, the same name as in the user's ride source"`
+	Bike          string      `json:"bike" jsonschema:"the bike's name in the log; for a new bike, the same name as in the user's ride source"`
 	New           bool        `json:"new,omitempty" jsonschema:"true to add a bike that is not there yet"`
 	NewName       *string     `json:"new_name,omitempty"`
 	Retired       *bool       `json:"retired,omitempty" jsonschema:"true stops its reminders and keeps its history; false brings it back"`
@@ -98,7 +98,7 @@ func (t *tools) saveBike(ctx context.Context, _ *mcp.CallToolRequest, in saveBik
 }
 
 type showBikeIn struct {
-	Bike    string `json:"bike" jsonschema:"bike name from list_jobs"`
+	Bike    string `json:"bike" jsonschema:"the bike's name in the log"`
 	Limit   int    `json:"limit,omitempty" jsonschema:"how many diary entries, newest first; 20 if omitted, 500 at most"`
 	Numbers bool   `json:"numbers,omitempty" jsonschema:"true to see the frame, register and serial numbers; only when the user asks for them"`
 }

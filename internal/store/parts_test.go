@@ -108,8 +108,8 @@ func TestServiceOnPart(t *testing.T) {
 	if h, _ := s.History(ctx, VisitFilter{PartID: one.ID, Limit: 2}); len(h) != 2 {
 		t.Errorf("history of the part = %+v", h)
 	}
-	if _, err := s.UpdateVisit(ctx, 1, VisitChange{OdometerKm: p(1240.0)}); err == nil {
-		t.Error("the part's km would no longer match: want an error")
+	if v, err := s.UpdateVisit(ctx, 1, VisitChange{OdometerKm: p(1240.0)}); err != nil || *v.Work[0].PartKm != 240 {
+		t.Errorf("the part's km have to follow the odometer: %+v, %v", v, err)
 	}
 
 	if _, err := s.DeletePart(ctx, one.ID); err != nil {

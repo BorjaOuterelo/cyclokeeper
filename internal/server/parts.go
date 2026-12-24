@@ -153,10 +153,13 @@ type lifeOut struct {
 }
 
 type listPartsOut struct {
-	Parts    []partOut `json:"parts"`
-	Lasted   []lifeOut `json:"lasted,omitempty" jsonschema:"with type or include_retired: how long retired parts lasted"`
-	NextStep string    `json:"next_step,omitempty" jsonschema:"what to do before answering about km"`
-	Warnings []string  `json:"warnings,omitempty" jsonschema:"mistakes in the dates or odometers; tell the user and offer to correct them"`
+	Parts        []partOut   `json:"parts"`
+	Bikes        []string    `json:"bikes,omitempty" jsonschema:"every bike in use, also those without parts here"`
+	RetiredBikes []string    `json:"retired_bikes,omitempty" jsonschema:"every retired bike, also those without parts here"`
+	Shared       []sharedOut `json:"shared,omitempty" jsonschema:"types of part that two bikes share, also those of which no part is in the log yet"`
+	Lasted       []lifeOut   `json:"lasted,omitempty" jsonschema:"with type or include_retired: how long retired parts lasted"`
+	NextStep     string      `json:"next_step,omitempty" jsonschema:"what to do before answering about km"`
+	Warnings     []string    `json:"warnings,omitempty" jsonschema:"mistakes in the dates or odometers; tell the user and offer to correct them"`
 }
 
 type checkedPartOut struct {
@@ -192,10 +195,10 @@ func (t *tools) listParts(ctx context.Context, _ *mcp.CallToolRequest, in listPa
 	if err != nil {
 		return nil, out, err
 	}
-	if in.Bike != "" {
-		if _, err := readOdometers([]odometerIn{{Bike: in.Bike}}, bikes); err != nil {
-			return nil, out, err
-		}
+	if in.Bike == "" {
+		out.Bikes, out.RetiredBikes = bikeNames(bikes)
+	} else if _, err := readOdometers([]odometerIn{{Bike: in.Bike}}, bikes); err != nil {
+		return nil, out, err
 	}
 	parts, err := t.store.Parts(ctx)
 	if err != nil {
@@ -218,6 +221,13 @@ func (t *tools) listParts(ctx context.Context, _ *mcp.CallToolRequest, in listPa
 	parts = slices.DeleteFunc(parts, func(p maintenance.Part) bool {
 		return in.Bike != "" && key(p.ForBike) != key(in.Bike) && !slices.ContainsFunc(p.Uses, func(u maintenance.Use) bool { return key(u.Bike) == key(in.Bike) })
 	})
+	shares, err := t.store.Shares(ctx)
+	if err != nil {
+		return nil, out, err
+	}
+	out.Shared = toSharedOut(slices.DeleteFunc(shares, func(sh store.Share) bool {
+		return in.Bike != "" && key(sh.Bike) != key(in.Bike) && key(sh.With) != key(in.Bike)
+	}))
 	if in.Type != "" || in.IncludeRetired {
 		for _, l := range maintenance.Lives(parts) {
 			out.Lasted = append(out.Lasted, lifeOut{l.Type, l.Model, l.Parts, *round(l.AverageKm), *round(l.ShortestKm), *round(l.LongestKm), l.AverageDays, l.LeftOut})
@@ -353,7 +363,7 @@ func (d partDetails) change(t *tools) (c store.PartChange, err error) {
 }
 
 type fitPartIn struct {
-	Bike         string       `json:"bike" jsonschema:"bike name from list_jobs"`
+	Bike         string       `json:"bike" jsonschema:"the bike's name in the log"`
 	OdometerKm   float64      `json:"odometer_km" jsonschema:"total km on the bike when the part was fitted; for one that came with the bike, 0 with date_unknown"`
 	Others       []odometerIn `json:"other_odometers,omitempty" jsonschema:"total km at that moment of the bikes that share this type of part, as list_jobs shows, and of the bike the part comes from if it moves"`
 	PartID       int64        `json:"part_id,omitempty" jsonschema:"a part from list_parts, on the shelf or on another bike; omit for a new part"`
@@ -418,7 +428,7 @@ func (t *tools) fitPart(ctx context.Context, _ *mcp.CallToolRequest, in fitPartI
 type fitSetIn struct {
 	Set        string       `json:"set" jsonschema:"set name, as in list_parts, or a new one with part_ids"`
 	PartIDs    []int64      `json:"part_ids,omitempty" jsonschema:"parts that belong to the set but don't have its name yet: they get it, and go on with the rest"`
-	Bike       string       `json:"bike" jsonschema:"bike name from list_jobs"`
+	Bike       string       `json:"bike" jsonschema:"the bike's name in the log"`
 	OdometerKm float64      `json:"odometer_km" jsonschema:"total km on the bike at the swap"`
 	Others     []odometerIn `json:"other_odometers,omitempty" jsonschema:"total km at that moment of the bike the set comes from, if it is on another one"`
 	Date       string       `json:"date,omitempty" jsonschema:"YYYY-MM-DD; today if omitted"`
@@ -477,7 +487,7 @@ func (t *tools) removePart(ctx context.Context, _ *mcp.CallToolRequest, in remov
 }
 
 type addPastPartIn struct {
-	Bike       string  `json:"bike" jsonschema:"bike name from list_jobs"`
+	Bike       string  `json:"bike" jsonschema:"the bike's name in the log"`
 	DistanceKm float64 `json:"distance_km" jsonschema:"km it did in this stretch"`
 	PartID     int64   `json:"part_id,omitempty" jsonschema:"a part already listed; omit to create one"`
 	Type       string  `json:"type,omitempty" jsonschema:"for a new part, such as Chain or Front Tire"`
@@ -525,7 +535,7 @@ type importLineIn struct {
 }
 
 type importPartsIn struct {
-	Bike       string         `json:"bike" jsonschema:"bike name from list_jobs"`
+	Bike       string         `json:"bike" jsonschema:"the bike's name in the log"`
 	OdometerKm *float64       `json:"odometer_km,omitempty" jsonschema:"total km on the bike now, when these distances were read; required if a part is on the bike now"`
 	Others     []odometerIn   `json:"other_odometers,omitempty" jsonschema:"current total km of the bikes that share parts with this one, as list_jobs shows"`
 	Parts      []importLineIn `json:"parts"`
@@ -683,7 +693,7 @@ func (t *tools) deletePart(ctx context.Context, req *mcp.CallToolRequest, in del
 }
 
 type sharePartsIn struct {
-	Bike       string   `json:"bike" jsonschema:"the bike the parts belong to, by its name from list_jobs"`
+	Bike       string   `json:"bike" jsonschema:"the bike the parts belong to, by its name in the log"`
 	With       string   `json:"with" jsonschema:"the bike or trainer that also uses them"`
 	Types      []string `json:"types,omitempty" jsonschema:"types of part, such as Chain or Pedals; with stop, omit for all"`
 	OdometerKm float64  `json:"with_odometer_km" jsonschema:"total km on that other bike or trainer on that day"`

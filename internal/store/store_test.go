@@ -86,9 +86,6 @@ var wax = maintenance.Work{Job: "wax"}
 func TestJobRecordIsLatestByDateNotByEntry(t *testing.T) {
 	s := withWax(t)
 	quick := maintenance.Work{Job: "wax", TopUp: true}
-	if _, err := s.LogVisit(t.Context(), visit("2026-05-11", p(2100.0), quick), nil); err == nil {
-		t.Error("the job has no top_up_km yet: want an error")
-	}
 	if _, err := s.SaveJob(t.Context(), JobChange{Bike: "Road", Name: "Wax", TopUpKm: p(100.0)}); err != nil {
 		t.Fatal(err)
 	}

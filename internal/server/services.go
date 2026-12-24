@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -14,7 +15,7 @@ import (
 
 // workFields describe one thing that was done.
 type workFields struct {
-	Job          string                    `json:"job,omitempty" jsonschema:"job name from list_jobs"`
+	Job          string                    `json:"job,omitempty" jsonschema:"the job's name in the log, such as Wax chain"`
 	TopUp        bool                      `json:"top_up,omitempty" jsonschema:"true for a quick top-up instead of the full job"`
 	Products     string                    `json:"products,omitempty" jsonschema:"what was used, such as the sealant and how much"`
 	Measurements []maintenance.Measurement `json:"measurements,omitempty"`
@@ -86,7 +87,7 @@ func toServiceOut(v maintenance.Visit) serviceOut {
 }
 
 type logServiceIn struct {
-	Bike string `json:"bike" jsonschema:"bike name from list_jobs"`
+	Bike string `json:"bike" jsonschema:"the bike's name in the log"`
 	workFields
 	Work           []workIn     `json:"work,omitempty" jsonschema:"use this instead of job when several things were done, or for one-off work"`
 	Date           string       `json:"date,omitempty" jsonschema:"day it was done, YYYY-MM-DD; today if omitted"`
@@ -130,6 +131,12 @@ func (t *tools) logService(ctx context.Context, _ *mcp.CallToolRequest, in logSe
 		Cost: in.Cost, LabourCost: in.LabourCost, PartsCost: in.PartsCost, Note: in.Note, Advice: in.Advice, Closes: in.Closes,
 	}, others)
 	if err != nil {
+		// Nobody should look up an odometer for work that is there already.
+		if past, e := t.store.History(ctx, store.VisitFilter{Bike: in.Bike}); e == nil {
+			if again := (maintenance.Visit{Bike: bikeNamed(past, in.Bike), DoneOn: doneOn, Work: work}).Repeats(past); len(again) > 0 {
+				err = fmt.Errorf("%s. If this is the same one, there is nothing to log: tell the user. If not: %w", strings.Join(again, "; "), err)
+			}
+		}
 		return nil, logServiceOut{}, err
 	}
 	out := logServiceOut{Logged: toServiceOut(v)}
@@ -152,6 +159,9 @@ func (t *tools) logService(ctx context.Context, _ *mcp.CallToolRequest, in logSe
 	for _, j := range l.jobs {
 		if j.Bike == v.Bike && slices.ContainsFunc(v.Work, func(w maintenance.Work) bool { return w.Job == j.Name }) {
 			out.Jobs = append(out.Jobs, toJobOut(j))
+			if j.TopUpKm == 0 && slices.ContainsFunc(v.Work, func(w maintenance.Work) bool { return w.Job == j.Name && w.TopUp }) {
+				out.Warnings = append(out.Warnings, unknownTopUp(j))
+			}
 			if !j.Paused && !l.retired[j.Bike] {
 				out.Due = append(out.Due, l.due(j, nil))
 			}
@@ -175,6 +185,24 @@ func (t *tools) logService(ctx context.Context, _ *mcp.CallToolRequest, in logSe
 		out.Warnings = append(out.Warnings, maintenance.BillDoubts(p, l.parts, []maintenance.Visit{v})...)
 	}
 	return nil, out, nil
+}
+
+// unknownTopUp says what a top-up is worth when nobody has said it.
+func unknownTopUp(j maintenance.Job) string {
+	if j.EveryKm == 0 {
+		return fmt.Sprintf("The top-up is in the diary, but it does not postpone %s.", j.Name)
+	}
+	return fmt.Sprintf("The top-up is in the diary, but it does not postpone %s, as nobody has said how far one carries. If the user knows, save it as top_up_km with save_job; it counts for this one too.", j.Name)
+}
+
+// bikeNamed gives the name of a bike as the log spells it.
+func bikeNamed(visits []maintenance.Visit, name string) string {
+	for _, v := range visits {
+		if key(v.Bike) == key(name) {
+			return v.Bike
+		}
+	}
+	return name
 }
 
 type updateServiceIn struct {

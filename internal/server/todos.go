@@ -93,7 +93,7 @@ func (l *logbook) maySettle(bike string, partID int64, names ...string) []todoOu
 type saveTodoIn struct {
 	ID      int64       `json:"id,omitempty" jsonschema:"to change one: its id"`
 	What    *string     `json:"what,omitempty" jsonschema:"what is to be done or bought, in a few words"`
-	Bike    *string     `json:"bike,omitempty" jsonschema:"bike name from list_jobs; omit for something like a helmet"`
+	Bike    *string     `json:"bike,omitempty" jsonschema:"the bike's name in the log; omit for something like a helmet"`
 	Buy     *bool       `json:"buy,omitempty" jsonschema:"true for something to buy"`
 	PartID  *int64      `json:"part_id,omitempty" jsonschema:"the part it is about, from list_parts"`
 	DueDate string      `json:"due_date,omitempty" jsonschema:"YYYY-MM-DD, if the user names a day"`
