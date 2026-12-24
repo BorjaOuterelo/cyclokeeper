@@ -228,10 +228,22 @@ func checkWaxDates(ctx context.Context, tx *sql.Tx) error {
 	return err
 }
 
-// resolveWax checks the wax given for a piece of work. Leaving it out where wax
-// is tracked would hide that the pot is due for a change, so that is refused.
+// usesWax says if a job is a waxing: by its name, or because it was logged with
+// tracked wax before.
+func usesWax(ctx context.Context, tx *sql.Tx, job string) (yes bool, err error) {
+	if maintenance.IsWaxing(job) {
+		return true, nil
+	}
+	err = tx.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM work w JOIN jobs j ON j.id = w.job_id WHERE j.name = ? AND w.wax_id IS NOT NULL)",
+		strings.TrimSpace(job)).Scan(&yes)
+	return yes, err
+}
+
+// resolveWax checks the wax given for a piece of work. If it is left out, the
+// wax that was in use that day is assumed. With two of them that would be a
+// guess, and a wrong one hides that a pot is due for a change, so it is refused.
 // An id of 0 says that no tracked wax was used.
-func resolveWax(ctx context.Context, tx *sql.Tx, w *maintenance.Work) error {
+func resolveWax(ctx context.Context, tx *sql.Tx, doneOn time.Time, w *maintenance.Work) error {
 	switch {
 	case w.WaxID != nil && *w.WaxID == 0:
 		w.WaxID = nil
@@ -245,10 +257,17 @@ func resolveWax(ctx context.Context, tx *sql.Tx, w *maintenance.Work) error {
 	case w.Job == "" || w.TopUp:
 		return nil
 	}
-	inUse, err := collect(ctx, tx, scanWax, selectWaxes+`WHERE emptied_on IS NULL
-		AND EXISTS (SELECT 1 FROM work w JOIN jobs j ON j.id = w.job_id WHERE j.name = ? AND w.wax_id IS NOT NULL) ORDER BY id`, strings.TrimSpace(w.Job))
+	day := doneOn.Format(maintenance.DateLayout)
+	inUse, err := collect(ctx, tx, scanWax, selectWaxes+`WHERE filled_on <= ? AND (emptied_on IS NULL OR emptied_on >= ?) ORDER BY id`, day, day)
 	if err != nil || len(inUse) == 0 {
 		return err
+	}
+	if waxing, err := usesWax(ctx, tx, w.Job); err != nil || !waxing {
+		return err
+	}
+	if len(inUse) == 1 {
+		w.WaxID, w.WaxFactor = &inUse[0].ID, cmp.Or(w.WaxFactor, inUse[0].LastsFactor)
+		return nil
 	}
 	var labels []string
 	for _, x := range inUse {

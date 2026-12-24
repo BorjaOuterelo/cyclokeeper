@@ -40,7 +40,7 @@ func TestContradictingOdometers(t *testing.T) {
 	c.refused("log_service", obj{"bike": "Road", "date": "2026-04-10", "odometer_km": 405, "work": []obj{{"title": "Wash"}}}, "4000.0 km on 2026-04-01 (service 2)")
 
 	const clash = "4000.0 km on 2026-04-01 (service 2)"
-	var saved odometersOut
+	var saved saveOdometersOut
 	c.must("save_odometers", obj{"readings": []obj{{"bike": "Road", "km": 410}}}, &saved)
 	if len(saved.Warnings) != 1 || !strings.Contains(saved.Warnings[0], clash) {
 		t.Errorf("warnings on saving = %q", saved.Warnings)
@@ -89,7 +89,7 @@ func TestUnknownNamesAreNamed(t *testing.T) {
 	c.refused("list_rides", obj{"bike": "Raod"}, "known bikes: Road")
 	c.refused("list_due", obj{"hours": []obj{{"bike": "Road", "job": "Frok", "hours": 5}}}, "jobs of Road: Fork")
 	c.refused("list_due", obj{"hours": []obj{{"bike": "Raod", "job": "Fork", "hours": 5}}}, "known bikes: Road")
-	c.refused("get_history", obj{"job": "Frok"}, "known jobs: Fork")
+	c.refused("get_history", obj{"job": "Frok"}, "jobs: Fork")
 	c.refused("log_service", obj{"bike": "Road", "job": "Frok"}, "jobs of Road: Fork")
 }
 
@@ -149,7 +149,7 @@ func TestClearingThroughTools(t *testing.T) {
 	if bike.Bike.Price != nil {
 		t.Errorf("bike = %+v", bike.Bike)
 	}
-	c.refused("update_bike", obj{"bike": "Road", "clear": []string{"name"}}, "bought_on, price")
+	c.refused("update_bike", obj{"bike": "Road", "clear": []string{"name"}}, "bought_on price")
 
 	c.must("save_job", obj{"bike": "Road", "job": "Bolts", "every_days": 30, "start_date": "2026-04-01"}, nil)
 	var job savedJobOut

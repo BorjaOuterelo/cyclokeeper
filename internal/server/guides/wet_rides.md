@@ -1,6 +1,6 @@
 # Wet and muddy rides
 
-- They strip wax and wear brake pads sooner. Before reporting what is due, look at the rides since each chain was last waxed. If the ride source gives rain, or the title or description mentions rain or mud, and list_rides does not have that ride yet or shows it as wet_unknown, ask the user once whether the bike got wet or muddy. The weather alone is no proof. If you cannot ask, say that the ride may have been wet, and save nothing.
+- They strip wax and wear brake pads sooner. The answers of save_odometers and list_due list in ask_about the saved rides that nobody has said were wet or dry. Rides that are not saved are not in it, so look at the ride source too, from the last waxing on. If it gives rain, or the title or description mentions rain or mud, ask the user once whether the bike got wet or muddy. The weather alone is no proof. If you cannot ask, say that the ride may have been wet, and save nothing.
 - Wet means rain, standing water or mud that reached the chain. A light spray or a damp road is not wet: save it as not wet, with the user's words.
 - After a wet ride, tell the user to dry the chain and wax it again soon, or top it up if they cannot, because a waxed chain can rust. When list_due shows wet km on a waxing job, repeat this even if the job is not due.
 - Save the answer with log_ride, whether yes or no: the source's weather as it is, and what the user said in their own words in note. Also save a ride the user calls wet unasked.

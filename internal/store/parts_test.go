@@ -274,21 +274,21 @@ func TestWheelSets(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	on, off, err := s.FitSet(ctx, "winter", "Road", feb, 1100, nil)
+	on, off, err := s.FitSet(ctx, SetFit{Set: "winter", Bike: "Road", On: feb, OdometerKm: 1100})
 	if err != nil || len(on) != 2 || len(off) != 3 || off[0].Retired || off[0].FinishedKm() != 100 {
 		t.Fatalf("on = %+v, off = %+v, %v", on, off, err)
 	}
-	if _, _, err := s.FitSet(ctx, "Winter", "Road", feb, 1100, nil); err == nil {
+	if _, _, err := s.FitSet(ctx, SetFit{Set: "Winter", Bike: "Road", On: feb, OdometerKm: 1100}); err == nil {
 		t.Error("already on: want an error")
 	}
-	if _, _, err := s.FitSet(ctx, "Spring", "Road", feb, 1100, nil); !errors.Is(err, ErrNotFound) {
+	if _, _, err := s.FitSet(ctx, SetFit{Set: "Spring", Bike: "Road", On: feb, OdometerKm: 1100}); !errors.Is(err, ErrNotFound) {
 		t.Errorf("unknown set: %v", err)
 	}
 	tire, old := fit(t, s, Fit{Part: PartRef{Type: "Rear Tire"}, Bike: "Road", On: &feb, OdometerKm: 1150, PreviousReason: "damaged"})
 	if tire, err = s.UpdatePart(ctx, tire.ID, PartChange{}); err != nil || tire.Set != "Winter" || !old.Retired || old.Uses[1].Reason != "damaged" {
 		t.Errorf("new tyre = %+v, old = %+v, %v", tire, old, err)
 	}
-	if on, off, err = s.FitSet(ctx, "Summer", "Road", mar, 1200, nil); err != nil || len(on) != 3 || len(off) != 2 {
+	if on, off, err = s.FitSet(ctx, SetFit{Set: "Summer", Bike: "Road", On: mar, OdometerKm: 1200}); err != nil || len(on) != 3 || len(off) != 2 {
 		t.Errorf("back to summer: on = %+v, off = %+v, %v", on, off, err)
 	}
 	chain, _ := fittedPart(ctx, mustTx(t, s), "Road", "Chain")

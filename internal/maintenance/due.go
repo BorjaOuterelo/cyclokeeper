@@ -126,6 +126,38 @@ type Result struct {
 	Status  Status
 	Usage   []string // one line per interval, e.g. "310 of 300 km"
 	Missing []string // what is needed to finish the check
+	// What is left of each interval until the job is due. Nil if it has no such
+	// interval, or if that is unknown.
+	LeftKm, LeftHours *float64
+	LeftDays          *int
+}
+
+// Next says when a job that is not due yet will be: at which odometer of the
+// bike, on which day, or after how many riding hours. Without the odometer, such
+// as for a part used on two bikes, it gives the km left.
+func (r Result) Next(odometerKm *float64, today time.Time) string {
+	if r.Status == Due || len(r.Missing) > 0 {
+		return ""
+	}
+	var when []string
+	if r.LeftKm != nil {
+		if odometerKm != nil {
+			when = append(when, fmt.Sprintf("at %.0f km", *odometerKm+*r.LeftKm))
+		} else {
+			when = append(when, fmt.Sprintf("after %.0f more km", *r.LeftKm))
+		}
+	}
+	if r.LeftHours != nil {
+		when = append(when, fmt.Sprintf("after %.0f more riding hours", *r.LeftHours))
+	}
+	if r.LeftDays != nil {
+		when = append(when, "on "+today.AddDate(0, 0, *r.LeftDays).Format(DateLayout))
+	}
+	out := strings.Join(when, " or ")
+	if len(when) > 1 {
+		out += ", whichever comes first"
+	}
+	return out
 }
 
 // Evaluate works out the state of a job. last is nil if it was never done.
@@ -190,6 +222,8 @@ func Evaluate(j Job, last *Service, r Reading, today time.Time) Result {
 				unit += ", stretched by a top-up"
 			}
 			measure(used+extra*wet, limit, unit)
+			left := limit - used - extra*wet
+			res.LeftKm = &left
 		}
 	}
 	if j.EveryHours > 0 {
@@ -197,12 +231,16 @@ func Evaluate(j Job, last *Service, r Reading, today time.Time) Result {
 			need("riding hours on %s since %s", j.Bike, last.DoneOn.Format(DateLayout))
 		} else {
 			measure(*r.Hours, j.EveryHours, "h")
+			left := j.EveryHours - *r.Hours
+			res.LeftHours = &left
 		}
 	}
 	if j.EveryDays > 0 {
-		days := daysBetween(last.DoneOn, today)
+		days := DaysBetween(last.DoneOn, today)
 		res.Usage = append(res.Usage, fmt.Sprintf("%d of %d days", days, j.EveryDays))
-		switch left := j.EveryDays - days; {
+		left := j.EveryDays - days
+		res.LeftDays = &left
+		switch {
 		case left <= 0:
 			raise(Due)
 		// Short intervals would otherwise be "soon" from the first day.
@@ -213,8 +251,8 @@ func Evaluate(j Job, last *Service, r Reading, today time.Time) Result {
 	return res
 }
 
-// daysBetween counts calendar days, ignoring clock changes.
-func daysBetween(from, to time.Time) int {
+// DaysBetween counts calendar days, ignoring clock changes.
+func DaysBetween(from, to time.Time) int {
 	utc := func(t time.Time) time.Time {
 		return time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, time.UTC)
 	}

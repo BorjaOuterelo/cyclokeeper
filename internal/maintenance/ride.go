@@ -44,7 +44,19 @@ func (r Ride) Validate() error {
 // within says if a ride falls between two moments, either of which may be open.
 // Work done on the day of a ride counts as done after it.
 func (r Ride) within(after, upTo *time.Time) bool {
-	return (after == nil || daysBetween(*after, r.On) > 0) && (upTo == nil || daysBetween(r.On, *upTo) >= 0)
+	return (after == nil || DaysBetween(*after, r.On) > 0) && (upTo == nil || DaysBetween(r.On, *upTo) >= 0)
+}
+
+// ToAskAbout lists the rides on a bike after one day of which nobody has said
+// whether they were wet.
+func ToAskAbout(rides []Ride, bike string, after *time.Time) []Ride {
+	var out []Ride
+	for _, r := range rides {
+		if !r.WetKnown && r.Bike == bike && r.within(after, nil) {
+			out = append(out, r)
+		}
+	}
+	return out
 }
 
 // WetKm adds up the wet rides on a bike after one day, up to and including another.
@@ -62,12 +74,17 @@ func WetKm(rides []Ride, bike string, after, upTo *time.Time) float64 {
 func (p Part) WetKm(rides []Ride, after, upTo *time.Time) float64 {
 	var km float64
 	for _, r := range rides {
-		if r.Wet && r.within(after, upTo) && slices.ContainsFunc(p.Uses, func(u Use) bool {
-			ended := u.DistanceKm != nil
-			return u.Bike == r.Bike && (!ended || u.RemovedOn != nil) && r.within(u.FittedOn, u.RemovedOn)
-		}) {
+		if r.Wet && r.within(after, upTo) && p.Carried(r) {
 			km += r.Km
 		}
 	}
 	return km
+}
+
+// Carried says if the part was on the bike during a ride.
+func (p Part) Carried(r Ride) bool {
+	return slices.ContainsFunc(p.Uses, func(u Use) bool {
+		ended := u.DistanceKm != nil
+		return u.Bike == r.Bike && (!ended || u.RemovedOn != nil) && r.within(u.FittedOn, u.RemovedOn)
+	})
 }

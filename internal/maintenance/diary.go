@@ -142,12 +142,9 @@ func Years(bike string, known []Logged, visits []Visit) []Year {
 		}
 		return years[on.Year()]
 	}
-	var points []Logged
-	for _, l := range ofBike(bike, known) {
-		if l.On != nil {
-			points = append(points, l)
-			at(*l.On)
-		}
+	points := dated(bike, known)
+	for _, l := range points {
+		at(*l.On)
 	}
 	for _, v := range visits {
 		if v.Bike != bike {
@@ -162,21 +159,85 @@ func Years(bike string, known []Logged, visits []Visit) []Year {
 	var out []Year
 	for _, y := range years {
 		start := time.Date(y.Year, 1, 1, 0, 0, 0, 0, time.UTC)
-		var first, last *Logged
-		for i, p := range points {
-			if p.On.Year() <= y.Year && (first == nil || p.On.Sub(start).Abs() < first.On.Sub(start).Abs()) {
-				first = &points[i]
-			}
-			if p.On.Year() == y.Year {
-				last = &points[i]
-			}
-		}
-		if first != nil && last != nil && last.On.After(*first.On) && last.Km >= first.Km {
-			km := last.Km - first.Km
-			y.Km, y.From, y.To = &km, first.On, last.On
+		if s := ridden(points, start, start.AddDate(1, 0, 0)); s != nil {
+			y.Km, y.From, y.To = &s.Km, &s.From, &s.To
 		}
 		out = append(out, *y)
 	}
 	slices.SortFunc(out, func(a, b Year) int { return cmp.Compare(b.Year, a.Year) })
 	return out
+}
+
+// Span is what a bike rode between two odometers.
+type Span struct {
+	From, To time.Time
+	Km       float64
+}
+
+// dated picks the odometers of a bike that have a date, oldest first.
+func dated(bike string, known []Logged) []Logged {
+	return slices.DeleteFunc(ofBike(bike, known), func(l Logged) bool { return l.On == nil })
+}
+
+// ridden is what a bike rode in a period: from the odometer known nearest to its
+// start, to the last one in it. It returns nil if they don't tell.
+func ridden(points []Logged, start, end time.Time) *Span {
+	var first, last *Logged
+	for i, p := range points {
+		if !p.On.Before(end) {
+			break
+		}
+		if first == nil || p.On.Sub(start).Abs() < first.On.Sub(start).Abs() {
+			first = &points[i]
+		}
+		if !p.On.Before(start) {
+			last = &points[i]
+		}
+	}
+	if first == nil || last == nil || !last.On.After(*first.On) || last.Km < first.Km {
+		return nil
+	}
+	return &Span{*first.On, *last.On, last.Km - first.Km}
+}
+
+// Months sums up what a bike rode in each month, newest first. As readings
+// seldom fall on the first of a month, each comes with its days.
+func Months(bike string, known []Logged) []Span {
+	points := dated(bike, known)
+	var out []Span
+	var done time.Time
+	for _, p := range points {
+		start := time.Date(p.On.Year(), p.On.Month(), 1, 0, 0, 0, 0, time.UTC)
+		if start.Equal(done) {
+			continue
+		}
+		done = start
+		if s := ridden(points, start, start.AddDate(0, 1, 0)); s != nil {
+			out = append(out, *s)
+		}
+	}
+	slices.Reverse(out)
+	return out
+}
+
+const (
+	paceDays    = 90 // how far back rides say how much someone rides now
+	paceMinDays = 14
+)
+
+// Pace is how many km a day a bike has done lately, or 0 if that is unknown.
+func Pace(bike string, known []Logged, today time.Time) float64 {
+	points := slices.DeleteFunc(dated(bike, known), func(l Logged) bool {
+		ago := DaysBetween(*l.On, today)
+		return ago > paceDays || ago < 0
+	})
+	if len(points) < 2 {
+		return 0
+	}
+	first, last := points[0], points[len(points)-1]
+	days := DaysBetween(*first.On, *last.On)
+	if days < paceMinDays || last.Km < first.Km {
+		return 0
+	}
+	return (last.Km - first.Km) / float64(days)
 }

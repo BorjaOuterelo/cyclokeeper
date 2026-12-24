@@ -32,6 +32,32 @@ func SimilarNames(name string, known []string) []string {
 	return out
 }
 
+// IsWaxing says if the name of a job means a waxing, such as "Wax chain".
+func IsWaxing(job string) bool {
+	return strings.EqualFold(strings.TrimSpace(job), "wax") || len(SimilarNames("wax", []string{job})) > 0
+}
+
+// PartTypesLike finds the types that a rider's word stands for: "tyres" are the
+// front and the rear one, but "chain" is not the chainrings.
+func PartTypesLike(s string) ([]string, error) {
+	t, err := ParsePartType(s)
+	if err == nil {
+		return []string{t}, nil
+	}
+	want := keywords(strings.ReplaceAll(strings.ToLower(s), "tyre", "tire"))
+	var out []string
+	for _, t := range PartTypes {
+		have := keywords(t)
+		if len(want) > 0 && !slices.ContainsFunc(want, func(w string) bool { return !slices.Contains(have, w) }) {
+			out = append(out, t)
+		}
+	}
+	if len(out) == 0 {
+		return nil, err
+	}
+	return out, nil
+}
+
 // keywords are the words of a name that carry its meaning, without endings.
 func keywords(name string) []string {
 	var out []string
@@ -39,7 +65,7 @@ func keywords(name string) []string {
 		if slices.Contains([]string{"a", "an", "and", "my", "of", "on", "the"}, w) {
 			continue
 		}
-		for _, end := range []string{"ing", "s"} {
+		for _, end := range []string{"ing", "s", "e"} { // truing, trues, true
 			if stem := strings.TrimSuffix(w, end); len(stem) > 2 {
 				w = stem
 			}

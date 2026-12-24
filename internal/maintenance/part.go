@@ -1,6 +1,7 @@
 package maintenance
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"slices"
@@ -92,7 +93,7 @@ func (p Part) Label() string {
 	if p.ID != 0 {
 		label += fmt.Sprintf(" #%d", p.ID)
 	}
-	if details := strings.TrimSpace(p.Brand + " " + p.Model); details != "" {
+	if details := p.model(); details != "" {
 		label += " (" + details + ")"
 	}
 	return label
@@ -118,6 +119,105 @@ func (p Part) FinishedKm() float64 {
 	}
 	return km
 }
+
+// Days is how long the part was on a bike, up to today if it still is. ok is
+// false if a date is unknown.
+func (p Part) Days(today time.Time) (days int, ok bool) {
+	for _, u := range p.Uses {
+		if u.Borrowed {
+			continue // the same days as on its own bike
+		}
+		d := u.Days(today)
+		if d == nil {
+			return 0, false
+		}
+		days += *d
+	}
+	return days, len(p.Uses) > 0
+}
+
+// Days is how long this stretch lasted, up to today if it is still open, or nil
+// if a date is unknown.
+func (u Use) Days(today time.Time) *int {
+	to := u.RemovedOn
+	if u.DistanceKm == nil {
+		to = &today
+	}
+	if u.FittedOn == nil || to == nil {
+		return nil
+	}
+	days := DaysBetween(*u.FittedOn, *to)
+	return &days
+}
+
+// Life sums up how long parts of one type lasted.
+type Life struct {
+	Type, Model                      string // the model is empty for all of the type together
+	Parts                            int
+	AverageKm, ShortestKm, LongestKm float64
+	AverageDays                      int // of those with known dates; 0 is unknown
+	LeftOut                          int // retired before they were worn out
+}
+
+// Lives sums up the retired parts by type, and by model if there are several.
+// One that was sold, upgraded or swapped says nothing about how long it lasts.
+func Lives(parts []Part) []Life {
+	type sum struct {
+		Life
+		days, dated int
+	}
+	var all []sum
+	add := func(p Part, model string) {
+		i := slices.IndexFunc(all, func(s sum) bool { return s.Type == p.Type && s.Model == model })
+		if i < 0 {
+			i = len(all)
+			all = append(all, sum{Life: Life{Type: p.Type, Model: model}})
+		}
+		s := &all[i]
+		if reason := p.Uses[len(p.Uses)-1].Reason; reason != "" && reason != "worn" && reason != "damaged" {
+			s.LeftOut++
+			return
+		}
+		km := p.FinishedKm()
+		if s.Parts == 0 || km < s.ShortestKm {
+			s.ShortestKm = km
+		}
+		s.LongestKm = max(s.LongestKm, km)
+		s.AverageKm = (s.AverageKm*float64(s.Parts) + km) / float64(s.Parts+1)
+		s.Parts++
+		if days, ok := p.Days(time.Time{}); ok {
+			s.days += days
+			s.dated++
+			s.AverageDays = s.days / s.dated
+		}
+	}
+	models := map[string]map[string]bool{}
+	for _, p := range parts {
+		if _, fitted := p.Fitted(); !p.Retired || fitted || len(p.Uses) == 0 {
+			continue
+		}
+		add(p, "")
+		if model := p.model(); model != "" {
+			add(p, model)
+			if models[p.Type] == nil {
+				models[p.Type] = map[string]bool{}
+			}
+			models[p.Type][model] = true
+		}
+	}
+	var out []Life
+	for _, s := range all {
+		if s.Parts > 0 && (s.Model == "" || len(models[s.Type]) > 1) {
+			out = append(out, s.Life)
+		}
+	}
+	slices.SortStableFunc(out, func(a, b Life) int {
+		return cmp.Or(cmp.Compare(a.Type, b.Type), cmp.Compare(a.Model, b.Model))
+	})
+	return out
+}
+
+func (p Part) model() string { return strings.TrimSpace(p.Brand + " " + p.Model) }
 
 // Odometers are current bike distances in km. Build them with Set.
 type Odometers map[string]float64
@@ -238,7 +338,7 @@ func Spare(j Job, p Part, last *PartService, today time.Time) string {
 		if last == nil {
 			return fmt.Sprintf("%s is on the shelf but not ready: %q was never logged on it", label, j.Name)
 		}
-		if days := daysBetween(last.DoneOn, today); days >= j.EveryDays {
+		if days := DaysBetween(last.DoneOn, today); days >= j.EveryDays {
 			return fmt.Sprintf("%s is on the shelf but not ready: %d of %d days since %q was last done", label, days, j.EveryDays, j.Name)
 		}
 	}
