@@ -3,7 +3,6 @@ package store
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -221,17 +220,17 @@ func saveWork(ctx context.Context, tx *sql.Tx, v maintenance.Visit, others maint
 		if err := resolveWax(ctx, tx, v.DoneOn, &w); err != nil {
 			return err
 		}
-		if w.Measurements == nil {
-			w.Measurements = []maintenance.Measurement{}
-		}
-		measurements, err := json.Marshal(w.Measurements)
-		if err != nil {
+		var id int64
+		if err := tx.QueryRowContext(ctx, `INSERT INTO work (visit_id, job_id, title, top_up, products, note, part_id, part_km, wax_id, wax_factor)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`, v.ID, jobID, strings.TrimSpace(w.Title), w.TopUp, w.Products, w.Note,
+			w.PartID, w.PartKm, w.WaxID, w.WaxFactor).Scan(&id); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO work (visit_id, job_id, title, top_up, products, note, measurements, part_id, part_km, wax_id, wax_factor)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, v.ID, jobID, strings.TrimSpace(w.Title), w.TopUp, w.Products, w.Note,
-			string(measurements), w.PartID, w.PartKm, w.WaxID, w.WaxFactor); err != nil {
-			return err
+		for _, m := range w.Measurements {
+			if _, err := tx.ExecContext(ctx, "INSERT INTO measurements (work_id, what, value, unit) VALUES (?, ?, ?, ?)",
+				id, strings.TrimSpace(m.What), m.Value, strings.TrimSpace(m.Unit)); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
@@ -427,14 +426,28 @@ func loadVisits(ctx context.Context, q querier, where string, args ...any) ([]ma
 	for i, v := range visits {
 		index[v.ID] = i
 	}
+	type measurement struct {
+		workID int64
+		maintenance.Measurement
+	}
+	measurements, err := collect(ctx, q, func(r *sql.Rows) (m measurement, err error) {
+		err = r.Scan(&m.workID, &m.What, &m.Value, &m.Unit)
+		return
+	}, "SELECT work_id, what, value, unit FROM measurements WHERE work_id IS NOT NULL ORDER BY id")
+	if err != nil {
+		return nil, err
+	}
+	measured := map[int64][]maintenance.Measurement{}
+	for _, m := range measurements {
+		measured[m.workID] = append(measured[m.workID], m.Measurement)
+	}
 	type row struct {
-		visitID int64
+		id, visitID int64
 		maintenance.Work
 	}
 	work, err := collect(ctx, q, func(r *sql.Rows) (w row, err error) {
-		var measurements string
 		var job, kind, name, brand, model, wax, product sql.NullString
-		if err = r.Scan(&w.visitID, &job, &w.Title, &w.TopUp, &w.Products, &w.Note, &measurements, &w.PartID, &w.PartKm,
+		if err = r.Scan(&w.id, &w.visitID, &job, &w.Title, &w.TopUp, &w.Products, &w.Note, &w.PartID, &w.PartKm,
 			&kind, &name, &brand, &model, &w.WaxID, &w.WaxFactor, &wax, &product); err != nil {
 			return
 		}
@@ -445,9 +458,9 @@ func loadVisits(ctx context.Context, q querier, where string, args ...any) ([]ma
 		if w.WaxID != nil {
 			w.Wax = maintenance.Wax{ID: *w.WaxID, Name: wax.String, Product: product.String}.Label()
 		}
-		err = json.Unmarshal([]byte(measurements), &w.Measurements)
+		w.Measurements = measured[w.id]
 		return
-	}, `SELECT w.visit_id, j.name, w.title, w.top_up, w.products, w.note, w.measurements, w.part_id, w.part_km, p.type, p.name, p.brand, p.model,
+	}, `SELECT w.id, w.visit_id, j.name, w.title, w.top_up, w.products, w.note, w.part_id, w.part_km, p.type, p.name, p.brand, p.model,
 			w.wax_id, w.wax_factor, x.name, x.product
 		FROM work w LEFT JOIN jobs j ON j.id = w.job_id LEFT JOIN parts p ON p.id = w.part_id LEFT JOIN waxes x ON x.id = w.wax_id ORDER BY w.id`)
 	if err != nil {

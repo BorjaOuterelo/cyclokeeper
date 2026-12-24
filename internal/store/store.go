@@ -277,6 +277,30 @@ ALTER TABLE visits DROP COLUMN advice_done;
 -- no longer be undone.
 DELETE FROM undo_log;
 DELETE FROM changes;
+`, `
+-- What was measured in a service has a work_id, and takes the bike, part and day
+-- from there.
+CREATE TABLE measurements (
+	id          INTEGER PRIMARY KEY,
+	work_id     INTEGER REFERENCES work(id) ON DELETE CASCADE,
+	bike_id     INTEGER REFERENCES bikes(id),
+	part_id     INTEGER REFERENCES parts(id) ON DELETE CASCADE,
+	measured_on TEXT,
+	what        TEXT NOT NULL COLLATE NOCASE,
+	value       REAL NOT NULL,
+	unit        TEXT NOT NULL DEFAULT '',
+	CHECK ((work_id IS NULL) = (measured_on IS NOT NULL))
+);
+INSERT INTO measurements (work_id, what, value, unit)
+	SELECT w.id, m.value ->> 'what', m.value ->> 'value', coalesce(m.value ->> 'unit', '') FROM work w, json_each(w.measurements) m ORDER BY w.id, m.key;
+ALTER TABLE work DROP COLUMN measurements;
+ALTER TABLE jobs ADD COLUMN measure TEXT NOT NULL DEFAULT '' COLLATE NOCASE;
+ALTER TABLE jobs ADD COLUMN at_most REAL;
+ALTER TABLE jobs ADD COLUMN at_least REAL;
+ALTER TABLE jobs ADD COLUMN limit_unit TEXT NOT NULL DEFAULT '';
+ALTER TABLE jobs ADD COLUMN figures_from TEXT NOT NULL DEFAULT '';
+DELETE FROM undo_log;
+DELETE FROM changes;
 `}
 
 // Store is safe for concurrent use.
@@ -507,7 +531,12 @@ type JobChange struct {
 	StartOn    *time.Time
 	StartKm    *float64
 	NewName    *string
-	Clear      []string // fields to empty: start_date, start_km
+	Clear      []string // fields to empty: start_date, start_km, at_most, at_least
+
+	Measure         *string // "" takes the limit out
+	AtMost, AtLeast *float64
+	LimitUnit       *string
+	FiguresFrom     *string
 }
 
 // SavedJob is a job as it is after a change.
@@ -545,8 +574,21 @@ func (s *Store) SaveJob(ctx context.Context, c JobChange) (SavedJob, error) {
 		if err := clearFields(c.Clear, map[string]func(){
 			"start_date": func() { j.StartOn = nil },
 			"start_km":   func() { j.StartKm = nil },
+			"at_most":    func() { j.AtMost = nil },
+			"at_least":   func() { j.AtLeast = nil },
 		}); err != nil {
 			return err
+		}
+		set(&j.FiguresFrom, c.FiguresFrom)
+		if c.Measure != nil {
+			if j.Measure = strings.TrimSpace(*c.Measure); j.Measure == "" {
+				j.AtMost, j.AtLeast, j.LimitUnit = nil, nil, ""
+			}
+		}
+		give(&j.AtMost, c.AtMost)
+		give(&j.AtLeast, c.AtLeast)
+		if c.LimitUnit != nil {
+			j.LimitUnit = strings.TrimSpace(*c.LimitUnit)
 		}
 		if c.PartType != nil && *c.PartType != "" {
 			j.StartOn, j.StartKm = nil, nil // the part has its own
@@ -584,16 +626,18 @@ func (s *Store) SaveJob(ctx context.Context, c JobChange) (SavedJob, error) {
 			id = j.ID
 		}
 		return tx.QueryRowContext(ctx, `
-			INSERT INTO jobs (id, bike_id, name, every_km, every_hours, every_days, notes, paused, part_type, top_up_km, wet_factor, start_on, start_km)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			INSERT INTO jobs (id, bike_id, name, every_km, every_hours, every_days, notes, paused, part_type, top_up_km, wet_factor, start_on, start_km,
+				measure, at_most, at_least, limit_unit, figures_from)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT (id) DO UPDATE SET name = excluded.name,
 				every_km = excluded.every_km, every_hours = excluded.every_hours,
 				every_days = excluded.every_days, notes = excluded.notes, paused = excluded.paused,
 				part_type = excluded.part_type, top_up_km = excluded.top_up_km, wet_factor = excluded.wet_factor,
-				start_on = excluded.start_on, start_km = excluded.start_km
+				start_on = excluded.start_on, start_km = excluded.start_km, measure = excluded.measure, at_most = excluded.at_most,
+				at_least = excluded.at_least, limit_unit = excluded.limit_unit, figures_from = excluded.figures_from
 			RETURNING id`,
 			id, bikeID, j.Name, j.EveryKm, j.EveryHours, j.EveryDays, j.Notes, j.Paused, j.PartType,
-			j.TopUpKm, j.WetFactor, dateOrNil(j.StartOn), j.StartKm).Scan(&saved.ID)
+			j.TopUpKm, j.WetFactor, dateOrNil(j.StartOn), j.StartKm, j.Measure, j.AtMost, j.AtLeast, j.LimitUnit, j.FiguresFrom).Scan(&saved.ID)
 	})
 	return saved, err
 }
@@ -718,13 +762,13 @@ func set[T any](dst *T, v *T) {
 }
 
 const selectJobs = `SELECT j.id, b.name, j.name, j.every_km, j.every_hours, j.every_days, j.notes, j.paused, j.part_type,
-		j.top_up_km, j.wet_factor, j.start_on, j.start_km
+		j.top_up_km, j.wet_factor, j.start_on, j.start_km, j.measure, j.at_most, j.at_least, j.limit_unit, j.figures_from
 	FROM jobs j JOIN bikes b ON b.id = j.bike_id `
 
 func scanJob(r *sql.Rows) (j maintenance.Job, err error) {
 	var start sql.NullString
 	if err = r.Scan(&j.ID, &j.Bike, &j.Name, &j.EveryKm, &j.EveryHours, &j.EveryDays, &j.Notes, &j.Paused, &j.PartType,
-		&j.TopUpKm, &j.WetFactor, &start, &j.StartKm); err != nil {
+		&j.TopUpKm, &j.WetFactor, &start, &j.StartKm, &j.Measure, &j.AtMost, &j.AtLeast, &j.LimitUnit, &j.FiguresFrom); err != nil {
 		return
 	}
 	j.StartOn, err = parseDate(start)

@@ -10,13 +10,6 @@ import (
 	"time"
 )
 
-// Measurement is a value read during a service, such as chain wear 0.3 %.
-type Measurement struct {
-	What  string  `json:"what" jsonschema:"what was measured, always worded the same way, such as chain wear, rear pad or front pressure"`
-	Value float64 `json:"value"`
-	Unit  string  `json:"unit,omitempty" jsonschema:"such as %, mm, bar or ml"`
-}
-
 // Work is one thing done in a visit: a recurring job, or one-off work with a title.
 type Work struct {
 	Job          string
@@ -63,8 +56,8 @@ func (v *Visit) Check() error {
 			return errors.New("only a recurring job can be topped up")
 		}
 		for _, m := range w.Measurements {
-			if strings.TrimSpace(m.What) == "" || math.IsNaN(m.Value) || math.IsInf(m.Value, 0) {
-				return errors.New("a measurement needs a name and a number")
+			if err := m.Validate(); err != nil {
+				return err
 			}
 		}
 	}

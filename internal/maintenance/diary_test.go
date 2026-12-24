@@ -35,7 +35,7 @@ func TestDiary(t *testing.T) {
 	}
 
 	var got []string
-	for _, e := range Diary("Road", visits, parts, rides, nil) {
+	for _, e := range Diary("Road", visits, parts, rides, nil, nil) {
 		got = append(got, e.On.Format(DateLayout)+" "+e.Kind+": "+e.Text)
 	}
 	want := []string{
@@ -53,7 +53,7 @@ func TestDiary(t *testing.T) {
 			t.Errorf("entry %d = %q, want %q", i, got[i], want[i])
 		}
 	}
-	if e := Diary("Turbo", visits, parts, rides, nil); len(e) != 0 {
+	if e := Diary("Turbo", visits, parts, rides, nil, nil); len(e) != 0 {
 		t.Errorf("borrowed parts are in the diary: %+v", e)
 	}
 

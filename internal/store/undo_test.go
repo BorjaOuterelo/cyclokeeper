@@ -88,6 +88,14 @@ func TestUndoRevertsEveryKindOfChange(t *testing.T) {
 		},
 		func() error { _, err := s.RemoveEntry(ctx, 1); return err }, // takes its checks along
 		func() error {
+			_, err := s.SaveMeasurements(ctx, MeasureChange{Bike: "Road", PartID: 1, On: jan, List: []maintenance.Measurement{{What: "it's worn", Value: 0.1, Unit: "%"}}})
+			return err
+		},
+		func() error {
+			_, err := s.UpdateVisit(ctx, 1, VisitChange{Work: []maintenance.Work{{Job: "wax", PartID: p(int64(1)), PartKm: p(5.0), Measurements: []maintenance.Measurement{{What: "wear", Value: 1}}}}})
+			return err
+		},
+		func() error {
 			_, err := s.SaveWax(ctx, WaxChange{Name: p("Pot"), FilledOn: &jan, PastJob: "Wax", LastsFactor: p(1.5), Add: []maintenance.Additive{{Product: "it's a chip", Pieces: 1, AddedOn: "2026-01-02"}}})
 			return err
 		},
