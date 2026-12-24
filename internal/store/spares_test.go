@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -61,7 +62,7 @@ func oldDatabase(t *testing.T, version int, setup string) *Store {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, q := range append(slices.Clone(migrations[:version]), setup, "PRAGMA user_version = "+string(rune('0'+version))) {
+	for _, q := range append(slices.Clone(migrations[:version]), setup, "PRAGMA user_version = "+strconv.Itoa(version)) {
 		if _, err := db.ExecContext(t.Context(), q); err != nil {
 			t.Fatal(err)
 		}
@@ -129,8 +130,8 @@ func TestExport(t *testing.T) {
 	if out["bikes"][0]["name"] != "Road" || out["odometers"][0]["km"] != 120.0 || out["work"][0]["title"] != `Bleed "rear"` {
 		t.Errorf("export = %s", buf.String())
 	}
-	if m, ok := out["work"][0]["measurements"].([]any); !ok || len(m) != 1 {
-		t.Errorf("measurements are a list, not text: %v", out["work"][0])
+	if m := out["measurements"]; len(m) != 1 || m[0]["what"] != "pad" {
+		t.Errorf("measurements = %v", m)
 	}
 	// Whatever table is added later must be in it too.
 	tables, err := collect(t.Context(), s.db, scanString, "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite%'")

@@ -78,6 +78,7 @@ type logbook struct {
 	rides       []maintenance.Ride
 	waxes       []maintenance.Wax
 	todos       []maintenance.Todo // open ones
+	measured    []maintenance.Measured
 	known       knownOdometers
 	hours       map[string]float64 // given now, since a job was last done, by bike and job
 	rideHours   []maintenance.RideHours
@@ -111,6 +112,9 @@ func (t *tools) readLogbook(ctx context.Context, odometers []odometerIn, hours [
 		return nil, err
 	}
 	if l.rideHours, err = t.store.RideHours(ctx); err != nil {
+		return nil, err
+	}
+	if l.measured, err = t.store.Measurements(ctx); err != nil {
 		return nil, err
 	}
 	if l.todos, err = t.store.Todos(ctx, true); err != nil {
@@ -201,7 +205,12 @@ func (l *logbook) due(j maintenance.Job, ahead *forecast) dueOut {
 	if rec.TopUp != nil {
 		reading.TopUpKm, reading.TopUpWetKm = rec.TopUp.OdometerKm, maintenance.WetKm(l.rides, j.Bike, since, &rec.TopUp.DoneOn)
 	}
-	l.fill(&d, j, []string{j.Bike}, maintenance.Evaluate(j, rec.Last, reading, l.today))
+	limit := maintenance.Latest(l.measured, j, nil)
+	var done *time.Time
+	if rec.Last != nil {
+		done = &rec.Last.DoneOn
+	}
+	l.fill(&d, j, []string{j.Bike}, maintenance.Evaluate(j, rec.Last, reading, l.today).WithLimit(j, limit, done))
 	if ahead.covers(j.Bike) {
 		then := j
 		missing := ahead.missing(j, j.Bike)
@@ -217,7 +226,7 @@ func (l *logbook) due(j maintenance.Job, ahead *forecast) dueOut {
 				missing = append(missing, "planned riding hours on "+j.Bike)
 			}
 		}
-		d.Then = l.then(j, []string{j.Bike}, maintenance.Evaluate(then, rec.Last, reading, ahead.day), missing)
+		d.Then = l.then(j, []string{j.Bike}, maintenance.Evaluate(then, rec.Last, reading, ahead.day).WithLimit(j, limit, done), missing)
 	}
 	return d
 }
@@ -296,7 +305,11 @@ func (l *logbook) partJobDue(j maintenance.Job, ahead *forecast) dueOut {
 	}
 	l.evaluatePart(&d, j, part, rec, ahead)
 	for _, p := range l.spares(j.Bike, part.Slot()) {
-		d.Spares = append(d.Spares, maintenance.Spare(j, p, l.partRecords[partJob{p.ID, key(j.Name)}].last, l.today))
+		text := maintenance.Spare(j, p, l.partRecords[partJob{p.ID, key(j.Name)}].last, l.today)
+		if worn := j.Worn(maintenance.Latest(l.measured, j, &p)); worn != "" {
+			text = fmt.Sprintf("%s is on the shelf but not ready: %s", p.Label(), worn)
+		}
+		d.Spares = append(d.Spares, text)
 	}
 	return d
 }
@@ -314,9 +327,14 @@ func (l *logbook) spares(bike string, slot maintenance.Slot) []maintenance.Part 
 
 func (l *logbook) evaluatePart(d *dueOut, j maintenance.Job, p maintenance.Part, rec partRecord, ahead *forecast) {
 	bikes := bikesNow(p)
-	l.fill(d, j, bikes, maintenance.EvaluatePart(j, p, rec.last, rec.topUp, l.rides, l.known.all, l.today))
+	limit := maintenance.Latest(l.measured, j, &p)
+	var done *time.Time
+	if rec.last != nil {
+		done = &rec.last.DoneOn
+	}
+	l.fill(d, j, bikes, maintenance.EvaluatePart(j, p, rec.last, rec.topUp, l.rides, l.known.all, l.today).WithLimit(j, limit, done))
 	if ahead.covers(bikes...) {
-		d.Then = l.then(j, bikes, maintenance.EvaluatePart(j, p, rec.last, rec.topUp, l.rides, ahead.odometers, ahead.day), ahead.missing(j, bikes...))
+		d.Then = l.then(j, bikes, maintenance.EvaluatePart(j, p, rec.last, rec.topUp, l.rides, ahead.odometers, ahead.day).WithLimit(j, limit, done), ahead.missing(j, bikes...))
 	}
 }
 

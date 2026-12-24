@@ -150,7 +150,7 @@ type yearOut struct {
 
 type entryOut struct {
 	Date      string   `json:"date"`
-	Kind      string   `json:"kind" jsonschema:"service, parts, ride or what the user noted, such as crash"`
+	Kind      string   `json:"kind" jsonschema:"service, parts, ride, measured or what the user noted, such as crash"`
 	What      string   `json:"what"`
 	Km        *float64 `json:"km,omitempty" jsonschema:"the bike's odometer, or for a ride its length"`
 	Cost      *float64 `json:"cost,omitempty"`
@@ -166,6 +166,7 @@ type showBikeOut struct {
 	Parts        []bikePartOut `json:"parts" jsonschema:"what is on it now"`
 	Jobs         []dueOut      `json:"jobs" jsonschema:"its recurring jobs, most urgent first"`
 	Todos        []todoOut     `json:"todos,omitempty" jsonschema:"what is still to be done or bought for it, most urgent first"`
+	Measurements []measuredOut `json:"measurements,omitempty" jsonschema:"the last value of each thing measured or set on the bike and the parts on it, newest first"`
 	Years        []yearOut     `json:"years,omitempty"`
 	Diary        []entryOut    `json:"diary" jsonschema:"what happened to it, newest first"`
 	More         int           `json:"more,omitempty" jsonschema:"how many older entries were left out"`
@@ -262,7 +263,12 @@ func (t *tools) showBike(ctx context.Context, _ *mcp.CallToolRequest, in showBik
 		}
 	}
 	slices.SortFunc(out.Years, func(a, b yearOut) int { return cmp.Compare(b.Year, a.Year) })
-	diary := maintenance.Diary(b.Name, visits, parts, rides, entries)
+	measured, err := t.store.Measurements(ctx)
+	if err != nil {
+		return nil, out, err
+	}
+	out.Measurements = latestOf(measured, b.Name, out.Parts)
+	diary := maintenance.Diary(b.Name, visits, parts, rides, entries, measured)
 	limit := 20
 	if in.Limit > 0 {
 		limit = min(in.Limit, 500)

@@ -42,6 +42,13 @@ type Job struct {
 	// StartOn and StartKm say where to count from while the job was never logged.
 	StartOn *time.Time
 	StartKm *float64
+	// Measure names a measurement that makes the job due when it is past AtMost
+	// or AtLeast, in LimitUnit, such as chain wear at most 0.5 %.
+	Measure         string
+	AtMost, AtLeast *float64
+	LimitUnit       string
+	// FiguresFrom says whose the intervals and limits are, such as the maker's.
+	FiguresFrom string
 }
 
 // Validate reports whether the job can be scheduled.
@@ -54,7 +61,15 @@ func (j Job) Validate() error {
 			return errors.New("intervals must be positive numbers")
 		}
 	}
-	if j.EveryKm == 0 && j.EveryHours == 0 && j.EveryDays == 0 {
+	limited := j.AtMost != nil || j.AtLeast != nil
+	switch {
+	case limited != (strings.TrimSpace(j.Measure) != ""):
+		return errors.New("a limit needs both measure, the name of what is measured, and at_most or at_least")
+	case j.AtMost != nil && j.AtLeast != nil && *j.AtLeast >= *j.AtMost:
+		return errors.New("at_least must be below at_most")
+	case limited && j.EveryKm == 0 && j.EveryHours == 0 && j.EveryDays == 0:
+		return errors.New("a job with a limit needs an interval too, which says when to measure again: km, hours or days")
+	case j.EveryKm == 0 && j.EveryHours == 0 && j.EveryDays == 0:
 		return errors.New("a job needs at least one interval: km, hours or days")
 	}
 	if j.PartType != "" && j.EveryHours > 0 {

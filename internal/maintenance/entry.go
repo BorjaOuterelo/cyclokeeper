@@ -63,7 +63,10 @@ func CrashChecks(crash Entry) []Todo {
 
 // About says if the entry is of that kind, or has all the words of a subject.
 func (e Entry) About(subject string) bool {
-	want, have := keywords(subject), keywords(e.What+" "+e.Part)
-	return strings.EqualFold(strings.TrimSpace(subject), e.Kind) ||
-		len(want) > 0 && !slices.ContainsFunc(want, func(w string) bool { return !slices.Contains(have, w) })
+	return sameName(subject, e.Kind) || hasWords(e.What+" "+e.Part, subject)
+}
+
+func hasWords(text, subject string) bool {
+	want, have := keywords(subject), keywords(text)
+	return len(want) > 0 && !slices.ContainsFunc(want, func(w string) bool { return !slices.Contains(have, w) })
 }

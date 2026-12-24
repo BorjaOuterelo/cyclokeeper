@@ -18,5 +18,5 @@ Starting points for advice, not limits that Cyclokeeper checks. The maker's guid
 - Terrain and hours matter more than km. Dust, mud and rain use wax up faster than dry road, so an off-road bike needs a shorter interval.
 - Drip wax can top up a waxed chain, but needs hours to dry, so it is for home and not for the middle of a ride.
 - Oil on a waxed chain has to be cleaned off before the next waxing.
-- Measure chain wear before waxing, in several places, and count the worst. Replace the chain at 0.5 %, to save the cassette and chainrings.
+- Measure chain wear before waxing, in several places, and count the worst. A job that measures it can have a limit, with measure and at_most, so that it says when to change the chain. Replace the chain at 0.5 %, to save the cassette and chainrings.
 - Two chains in rotation can be waxed together, and one is always ready.

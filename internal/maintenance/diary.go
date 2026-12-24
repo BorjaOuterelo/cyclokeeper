@@ -11,7 +11,7 @@ import (
 // DiaryLine is one thing that happened to a bike, from any record.
 type DiaryLine struct {
 	On        time.Time
-	Kind      string // service, parts, ride or the kind of an Entry
+	Kind      string // service, parts, ride, measured or the kind of an Entry
 	Text      string
 	Km        *float64 // the bike's odometer, or the length of a ride
 	Cost      *float64
@@ -21,10 +21,19 @@ type DiaryLine struct {
 }
 
 // Diary puts together what happened to a bike, newest first: services, parts
-// that went on or came off, the rides that were wet or have a note, and what the
-// rider wrote. Parts lent by another bike are in that bike's diary.
-func Diary(bike string, visits []Visit, parts []Part, rides []Ride, entries []Entry) []DiaryLine {
+// that went on or came off, the rides that were wet or have a note, what was
+// measured or set apart from a service, and what the rider wrote. Parts lent by another bike are in that bike's diary.
+func Diary(bike string, visits []Visit, parts []Part, rides []Ride, entries []Entry, measured []Measured) []DiaryLine {
 	var out []DiaryLine
+	values := map[time.Time][]string{}
+	for _, m := range measured {
+		if m.Bike == bike && m.ServiceID == 0 {
+			values[m.On] = append(values[m.On], m.String())
+		}
+	}
+	for on, list := range values {
+		out = append(out, DiaryLine{On: on, Kind: "measured", Text: strings.Join(list, "; ")})
+	}
 	for _, e := range entries {
 		if e.Bike == bike {
 			text := e.What

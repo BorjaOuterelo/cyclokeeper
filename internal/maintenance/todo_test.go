@@ -67,7 +67,7 @@ func TestEntries(t *testing.T) {
 		{ID: 1, Bike: "Road", On: day("2026-02-01"), Kind: "crash", What: "Slid on ice", OdometerKm: p(500)},
 		{ID: 2, On: day("2026-03-01"), Kind: "purchase", What: "Helmet", Cost: p(80)},
 	}
-	got := Diary("Road", nil, nil, nil, entries)
+	got := Diary("Road", nil, nil, nil, entries, nil)
 	if len(got) != 1 || got[0].Kind != "crash" || got[0].Text != "Slid on ice" || *got[0].Km != 500 || got[0].EntryID != 1 {
 		t.Errorf("diary = %+v", got)
 	}

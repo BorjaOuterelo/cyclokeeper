@@ -13,7 +13,7 @@ import (
 )
 
 // Columns that hold a list as JSON.
-var listColumns = []string{"measurements", "additives"}
+var listColumns = []string{"measurements", "additives"} // the first in files from before it was a table
 
 // Export writes everything in a database as JSON: a list of rows for each table.
 // It only reads, so it can run beside a server that has the same file open.

@@ -24,7 +24,7 @@ const instructions = `Cyclokeeper is the diary of the user's bikes: details, par
 - What is due: get each bike's total km from the user's ride source and call save_odometers. Its answer has everything that is due.
 - Work done: call log_service once per occasion, with the odometer. Its answer says when each job is next.
 - About one bike: show_bike. When something was last done or changed: get_history.
-- To do or buy once: save_todo. A crash, race, purchase or note: save_entry.
+- To do or buy once: save_todo. A crash, race, purchase or note: save_entry. A value measured or set: save_measurements.
 
 Cyclokeeper fetches no rides itself: you bring the distances, from whichever ride source the user has (such as Strava's MCP server, a bike computer's app or a file). Ask the user only if there is none.
 - Odometer: the bike's total distance, in km. Convert from metres if needed. For a past date, use the odometer as it was that day. For a part used on two bikes, save both.
@@ -95,6 +95,8 @@ type Store interface {
 	RemoveTodo(ctx context.Context, id int64) (maintenance.Todo, error)
 	Entries(ctx context.Context) ([]maintenance.Entry, error)
 	SaveEntry(ctx context.Context, c store.EntryChange) (maintenance.Entry, error)
+	Measurements(ctx context.Context) ([]maintenance.Measured, error)
+	SaveMeasurements(ctx context.Context, c store.MeasureChange) ([]maintenance.Measured, error)
 	RemoveEntry(ctx context.Context, id int64) (maintenance.Entry, error)
 	UndoLast(ctx context.Context) (undone store.Change, previous *store.Change, err error)
 	Ping(ctx context.Context) error
@@ -106,22 +108,28 @@ type tools struct {
 }
 
 type jobOut struct {
-	Bike       string   `json:"bike"`
-	Job        string   `json:"job"`
-	EveryKm    float64  `json:"every_km,omitempty"`
-	EveryHours float64  `json:"every_hours,omitempty"`
-	EveryDays  int      `json:"every_days,omitempty"`
-	Notes      string   `json:"notes,omitempty"`
-	Paused     bool     `json:"paused,omitempty"`
-	PartType   string   `json:"part_type,omitempty"`
-	TopUpKm    float64  `json:"top_up_km,omitempty"`
-	WetFactor  float64  `json:"wet_factor,omitempty" jsonschema:"how many km each wet km counts for"`
-	StartDate  string   `json:"start_date,omitempty"`
-	StartKm    *float64 `json:"start_km,omitempty"`
+	Bike        string   `json:"bike"`
+	Job         string   `json:"job"`
+	EveryKm     float64  `json:"every_km,omitempty"`
+	EveryHours  float64  `json:"every_hours,omitempty"`
+	EveryDays   int      `json:"every_days,omitempty"`
+	Notes       string   `json:"notes,omitempty"`
+	Paused      bool     `json:"paused,omitempty"`
+	PartType    string   `json:"part_type,omitempty"`
+	TopUpKm     float64  `json:"top_up_km,omitempty"`
+	WetFactor   float64  `json:"wet_factor,omitempty" jsonschema:"how many km each wet km counts for"`
+	StartDate   string   `json:"start_date,omitempty"`
+	StartKm     *float64 `json:"start_km,omitempty"`
+	Measure     string   `json:"measure,omitempty" jsonschema:"the measurement that has a limit"`
+	AtMost      *float64 `json:"at_most,omitempty"`
+	AtLeast     *float64 `json:"at_least,omitempty"`
+	LimitUnit   string   `json:"limit_unit,omitempty"`
+	FiguresFrom string   `json:"figures_from,omitempty" jsonschema:"whose intervals and limits these are; say so when the user asks"`
 }
 
 func toJobOut(j maintenance.Job) jobOut {
-	return jobOut{j.Bike, j.Name, j.EveryKm, j.EveryHours, j.EveryDays, j.Notes, j.Paused, j.PartType, j.TopUpKm, j.WetFactor, dateString(j.StartOn), j.StartKm}
+	return jobOut{j.Bike, j.Name, j.EveryKm, j.EveryHours, j.EveryDays, j.Notes, j.Paused, j.PartType, j.TopUpKm, j.WetFactor, dateString(j.StartOn), j.StartKm,
+		j.Measure, j.AtMost, j.AtLeast, j.LimitUnit, j.FiguresFrom}
 }
 
 type empty struct{}
@@ -230,21 +238,26 @@ func (t *tools) optionalDate(s string) (*time.Time, error) {
 }
 
 type saveJobIn struct {
-	Bike       string     `json:"bike" jsonschema:"an existing bike"`
-	Job        string     `json:"job" jsonschema:"short name, such as Wax chain"`
-	EveryKm    *float64   `json:"every_km,omitempty" jsonschema:"due after this many km; 0 removes it"`
-	EveryHours *float64   `json:"every_hours,omitempty" jsonschema:"due after this many riding hours; 0 removes it"`
-	EveryDays  *int       `json:"every_days,omitempty" jsonschema:"due after this many days; 0 removes it"`
-	Notes      *string    `json:"notes,omitempty" jsonschema:"how to do it: products, pressures, limits"`
-	Paused     *bool      `json:"paused,omitempty" jsonschema:"true stops reminders and keeps the history"`
-	PartType   *string    `json:"part_type,omitempty" jsonschema:"make the job follow the part of this type on the bike, such as Chain, and count its km; empty string stops that"`
-	TopUpKm    *float64   `json:"top_up_km,omitempty" jsonschema:"how many km a quick top-up is good for, such as wax from a bottle; 0 removes it"`
-	WetFactor  *float64   `json:"wet_factor,omitempty" jsonschema:"count each km ridden wet as this many, such as 3 for waxing or 2 for brake pads; 0 removes it"`
-	StartDate  string     `json:"start_date,omitempty" jsonschema:"YYYY-MM-DD; if nobody knows when it was last done, count from this day, such as when the bike was new"`
-	StartKm    *float64   `json:"start_km,omitempty" jsonschema:"total km on the bike on start_date; needed if the job counts km"`
-	NewName    *string    `json:"new_name,omitempty" jsonschema:"rename the job; one that follows a part is renamed on every bike, as parts take their record along by its name"`
-	Clear      []clearJob `json:"clear,omitempty" jsonschema:"fields to empty"`
-	Remove     bool       `json:"remove,omitempty" jsonschema:"true deletes a job made by mistake, if it was never logged; otherwise use paused"`
+	Bike        string     `json:"bike" jsonschema:"an existing bike"`
+	Job         string     `json:"job" jsonschema:"short name, such as Wax chain"`
+	EveryKm     *float64   `json:"every_km,omitempty" jsonschema:"due after this many km; 0 removes it"`
+	EveryHours  *float64   `json:"every_hours,omitempty" jsonschema:"due after this many riding hours; 0 removes it"`
+	EveryDays   *int       `json:"every_days,omitempty" jsonschema:"due after this many days; 0 removes it"`
+	Notes       *string    `json:"notes,omitempty" jsonschema:"how to do it: products, pressures, limits"`
+	Paused      *bool      `json:"paused,omitempty" jsonschema:"true stops reminders and keeps the history"`
+	PartType    *string    `json:"part_type,omitempty" jsonschema:"make the job follow the part of this type on the bike, such as Chain, and count its km; empty string stops that"`
+	TopUpKm     *float64   `json:"top_up_km,omitempty" jsonschema:"how many km a quick top-up is good for, such as wax from a bottle; 0 removes it"`
+	WetFactor   *float64   `json:"wet_factor,omitempty" jsonschema:"count each km ridden wet as this many, such as 3 for waxing or 2 for brake pads; 0 removes it"`
+	StartDate   string     `json:"start_date,omitempty" jsonschema:"YYYY-MM-DD; if nobody knows when it was last done, count from this day, such as when the bike was new"`
+	StartKm     *float64   `json:"start_km,omitempty" jsonschema:"total km on the bike on start_date; needed if the job counts km"`
+	Measure     *string    `json:"measure,omitempty" jsonschema:"a measurement that makes the job due when it is past a limit, named as it is saved, such as chain wear; empty string takes the limit out"`
+	AtMost      *float64   `json:"at_most,omitempty" jsonschema:"highest value that is still fine, such as chain wear 0.5"`
+	AtLeast     *float64   `json:"at_least,omitempty" jsonschema:"lowest value that is still fine, such as a brake pad of 1 mm"`
+	LimitUnit   *string    `json:"limit_unit,omitempty" jsonschema:"unit of the limit, the same as when it is measured"`
+	FiguresFrom *string    `json:"figures_from,omitempty" jsonschema:"whose intervals and limits these are, such as the maker's manual, the workshop or the user"`
+	NewName     *string    `json:"new_name,omitempty" jsonschema:"rename the job; one that follows a part is renamed on every bike, as parts take their record along by its name"`
+	Clear       []clearJob `json:"clear,omitempty" jsonschema:"fields to empty"`
+	Remove      bool       `json:"remove,omitempty" jsonschema:"true deletes a job made by mistake, if it was never logged; otherwise use paused"`
 }
 
 type savedJobOut struct {
@@ -275,6 +288,7 @@ func (t *tools) saveJob(ctx context.Context, _ *mcp.CallToolRequest, in saveJobI
 		Bike: in.Bike, Name: in.Job, EveryKm: in.EveryKm, EveryHours: in.EveryHours,
 		EveryDays: in.EveryDays, Notes: in.Notes, Paused: in.Paused, PartType: in.PartType,
 		TopUpKm: in.TopUpKm, WetFactor: in.WetFactor, StartOn: start, StartKm: in.StartKm, NewName: in.NewName,
+		Measure: in.Measure, AtMost: in.AtMost, AtLeast: in.AtLeast, LimitUnit: in.LimitUnit, FiguresFrom: in.FiguresFrom,
 		Clear: texts(in.Clear),
 	})
 	if err != nil {
@@ -363,7 +377,7 @@ func (t *tools) register(s *mcp.Server) {
 	addTool(s, &mcp.Tool{Name: "log_service", Title: "Log a service", Annotations: add,
 		Description: "Record work done on a bike, at home or in a workshop. Doing a job restarts its interval, unless it was only a top-up. Answers when each job is next."}, t.logService)
 	addTool(s, &mcp.Tool{Name: "get_history", Title: "Look up past work", Annotations: read,
-		Description: "Find past work, newest first, with measurements, costs and notes. Ask for a job, one-off work or a type of part to see when it was last done or changed, and how long it usually lasts. Finds diary entries too, such as a crash."}, t.history)
+		Description: "Find past work, newest first, with measurements, costs and notes. Ask for a job, one-off work or a type of part to see when it was last done or changed, and how long it usually lasts. Finds diary entries too, such as a crash, and the values of a measurement."}, t.history)
 	addTool(s, &mcp.Tool{Name: "update_service", Title: "Correct a service", Annotations: edit,
 		Description: "Correct a past service, or mark its advice as done. Omitted fields keep their value."}, t.updateService)
 	addTool(s, &mcp.Tool{Name: "delete_service", Title: "Delete a service", Annotations: edit,
@@ -375,7 +389,7 @@ func (t *tools) register(s *mcp.Server) {
 	addTool(s, &mcp.Tool{Name: "show_spending", Title: "Show spending", Annotations: read,
 		Description: "Add up what bikes cost per year: services, parts and other costs, each amount once, with whole bikes and sales apart. Give a year to see each amount."}, t.showSpending)
 	addTool(s, &mcp.Tool{Name: "save_job", Title: "Save a recurring job", Annotations: edit,
-		Description: "Create a recurring job, change an existing one by the same name, or remove one made by mistake. Omitted fields keep their value. With several intervals, whichever runs out first makes it due."}, t.saveJob)
+		Description: "Create a recurring job, change an existing one by the same name, or remove one made by mistake. Omitted fields keep their value. With several intervals, whichever runs out first makes it due. A measurement past a limit makes it due too."}, t.saveJob)
 	addTool(s, &mcp.Tool{Name: "list_parts", Title: "List parts", Annotations: read,
 		Description: "List the parts on each bike and on the shelf, with their km and days, the services done on each and how long each service lasted. Ask for one type to see how long past ones lasted."}, t.listParts)
 	addTool(s, &mcp.Tool{Name: "fit_part", Title: "Fit a part", Annotations: add,
@@ -410,6 +424,8 @@ func (t *tools) register(s *mcp.Server) {
 		Description: "List the wax in each pot, with additives, how much it has been used, whether to change it, and how far each waxing lasted. Past fillings are included, to compare waxes."}, t.listWaxes)
 	addTool(s, &mcp.Tool{Name: "save_todo", Title: "Save a to-do", Annotations: edit,
 		Description: "Save something to do or buy once, for a bike or in general, with a day or km if there is one. Also changes it, marks it as done or removes it. For work that comes back, use save_job."}, t.saveTodo)
+	addTool(s, &mcp.Tool{Name: "save_measurements", Title: "Save measurements", Annotations: put,
+		Description: "Save what was measured or set on a bike or part without any other work, such as chain wear, tyre pressure, sag or saddle height. Saving that day again corrects it. If a job has a limit for it, says how that job stands. As part of a service, give them to log_service instead."}, t.saveMeasurements)
 	addTool(s, &mcp.Tool{Name: "save_entry", Title: "Write in the diary", Annotations: edit,
 		Description: "Note something that is no service, part or ride: a crash, race, trip, purchase, bike fit or anything else, with its cost or a link to a receipt. A crash also opens to-dos to check the bike and the helmet. Also changes or removes an entry."}, t.saveEntry)
 	addTool(s, &mcp.Tool{Name: "undo_last", Title: "Undo the last change", Annotations: change,

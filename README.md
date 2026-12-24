@@ -177,6 +177,18 @@ What is no service, part or ride goes in the diary too, with its cost and a poin
 
 A crash also opens to-dos to check the bike and the helmet. And when you sell a bike, or need a claim or a workshop, ask for a summary of it: what it is, its km and parts, and who did which work when. Prices and frame numbers stay out unless you ask for them.
 
+### Measurements and limits
+
+Note what you measure or set, such as chain wear, tyre pressure, sag or saddle height. You can then ask how it changed, or what it was before the last bike fit:
+
+> The road bike's chain is at 0.4 % wear. What was it in spring?
+
+Give a job a limit, and a measurement past it makes the job due, whatever its interval says:
+
+> Check chain wear every 1,000 km, at most 0.5 %. That is what my shop says.
+
+Cyclokeeper has no limits of its own, since makers differ, and it notes whose figure yours is.
+
 ### Money, receipts and warranties
 
 > What did I spend on the bikes this year?
@@ -219,7 +231,7 @@ In an assistant that can run scheduled tasks with your connectors, schedule this
 | `get_guide` | Gives the assistant the details on one topic: services, parts, wet rides, wax or the diary |
 | `list_jobs` | Lists bikes, jobs and intervals |
 | `log_service` | Records work done, from a quick top-up to a workshop visit, and says when it is next |
-| `get_history` | Finds past services, one-off work and part changes: when it was last done, and how long it usually lasts |
+| `get_history` | Finds past services, one-off work part changes, diary entries and measurements: when it was last done, and how long it usually lasts |
 | `update_service` | Corrects a service, or marks its advice as done |
 | `show_spending` | Adds up what the bikes cost per year |
 | `save_job` | Creates, changes, renames or pauses a job, or removes one made by mistake |
@@ -243,6 +255,7 @@ In an assistant that can run scheduled tasks with your connectors, schedule this
 | `save_wax` | Records fresh wax in a pot, its additives and when to change it |
 | `list_waxes` | Lists the wax in each pot, how used it is and how far its waxings lasted |
 | `save_todo` | Saves something to do or buy once, and marks it as done |
+| `save_measurements` | Saves what was measured or set, such as chain wear or sag, and says how jobs with a limit for it stand |
 | `save_entry` | Notes a crash, race, trip, purchase, bike fit or anything else in the diary |
 | `undo_last` | Takes back the latest change |
 

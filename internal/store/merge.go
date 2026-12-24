@@ -154,7 +154,8 @@ func moveHistory(ctx context.Context, tx *sql.Tx, parts []maintenance.Part, merg
 	}
 	for _, p := range parts[1:] {
 		for _, query := range []string{"UPDATE work SET part_id = ? WHERE part_id = ?", "UPDATE part_uses SET part_id = ? WHERE part_id = ?",
-			"UPDATE todos SET part_id = ? WHERE part_id = ?", "UPDATE entries SET part_id = ? WHERE part_id = ?"} {
+			"UPDATE todos SET part_id = ? WHERE part_id = ?", "UPDATE entries SET part_id = ? WHERE part_id = ?",
+			"UPDATE measurements SET part_id = ? WHERE part_id = ?"} {
 			if _, err := tx.ExecContext(ctx, query, merged.ID, p.ID); err != nil {
 				return err
 			}
