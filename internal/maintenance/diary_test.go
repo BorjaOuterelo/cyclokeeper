@@ -35,7 +35,7 @@ func TestDiary(t *testing.T) {
 	}
 
 	var got []string
-	for _, e := range Diary("Road", visits, parts, rides) {
+	for _, e := range Diary("Road", visits, parts, rides, nil) {
 		got = append(got, e.On.Format(DateLayout)+" "+e.Kind+": "+e.Text)
 	}
 	want := []string{
@@ -53,12 +53,12 @@ func TestDiary(t *testing.T) {
 			t.Errorf("entry %d = %q, want %q", i, got[i], want[i])
 		}
 	}
-	if e := Diary("Turbo", visits, parts, rides); len(e) != 0 {
+	if e := Diary("Turbo", visits, parts, rides, nil); len(e) != 0 {
 		t.Errorf("borrowed parts are in the diary: %+v", e)
 	}
 
 	readings := []Logged{{Bike: "Road", Km: 2000, On: at("2026-04-01")}, {Bike: "Gravel", Km: 9000, On: at("2026-04-01")}, {Bike: "Road", Km: 5}}
-	years := Years("Road", Known(readings, visits, parts, nil), visits)
+	years := Years("Road", Known(readings, visits, parts, nil, nil), visits)
 	if len(years) != 2 || years[0].Year != 2026 || years[1].Year != 2025 {
 		t.Fatalf("years = %+v", years)
 	}

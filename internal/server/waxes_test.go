@@ -5,7 +5,7 @@ import "testing"
 func TestWaxInThePot(t *testing.T) {
 	srv, _ := start(t)
 	c := connect(t, srv.URL)
-	c.must("add_bike", obj{"name": "Road"}, nil)
+	c.must("save_bike", obj{"bike": "Road", "new": true}, nil)
 	c.must("save_job", obj{"bike": "Road", "job": "Wax chain", "every_km": 300, "top_up_km": 100, "part_type": "Chain"}, nil)
 	c.must("fit_part", obj{"bike": "Road", "type": "Chain", "odometer_km": 1000, "date": "2026-01-01"}, nil)
 	wax := func(date string, km float64, more obj) bool {
@@ -88,7 +88,7 @@ func TestWaxInThePot(t *testing.T) {
 func TestTheWaxUsedSetsWhenTheNextWaxingIsDue(t *testing.T) {
 	srv, _ := start(t)
 	c := connect(t, srv.URL)
-	c.must("add_bike", obj{"name": "Road"}, nil)
+	c.must("save_bike", obj{"bike": "Road", "new": true}, nil)
 	c.must("save_job", obj{"bike": "Road", "job": "Wax chain", "every_km": 200, "part_type": "Chain"}, nil)
 	c.must("fit_part", obj{"bike": "Road", "type": "Chain", "odometer_km": 1000, "date": "2026-01-01"}, nil)
 	c.must("save_wax", obj{"name": "Pot", "filled_on": "2026-01-01"}, nil)

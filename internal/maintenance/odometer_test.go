@@ -49,7 +49,7 @@ func TestKnownOdometersComeFromEveryRecord(t *testing.T) {
 	}}}
 	jobs := []Job{{Bike: "Road", Name: "Bolts", StartOn: d("2026-01-01"), StartKm: p(100)}, {Bike: "Road", Name: "Wax"}}
 	var got []string
-	for _, l := range Known([]Logged{reading(1200, "2026-04-01")}, visits, parts, jobs) {
+	for _, l := range Known([]Logged{reading(1200, "2026-04-01")}, visits, parts, jobs, nil) {
 		got = append(got, l.String())
 	}
 	want := []string{

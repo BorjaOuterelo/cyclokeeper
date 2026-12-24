@@ -65,12 +65,28 @@ func TestUndoRevertsEveryKindOfChange(t *testing.T) {
 			_, _, err := s.FitPart(ctx, Fit{Part: PartRef{SameAs: 1}, Bike: "Road", On: &feb, OdometerKm: 1200, Others: turbo})
 			return err
 		},
-		func() error { _, err := s.SaveRide(ctx, 0, wetRide); return err },
+		func() error { _, _, err := s.SaveRides(ctx, []RideChange{wetRide}); return err },
 		func() error {
-			_, _, err := s.ImportRides(ctx, []maintenance.Ride{{Bike: "Road", On: feb, Km: 40, Hours: 1.5, Title: "it's long"}})
+			_, _, err := s.SaveRides(ctx, []RideChange{{Bike: "Road", On: &feb, Km: p(40.0), Hours: 1.5, Title: "it's long"}})
 			return err
 		},
-		func() error { r := wetRide; r.Wet = false; _, err := s.SaveRide(ctx, 0, r); return err },
+		func() error {
+			r := wetRide
+			r.Wet = p(false)
+			_, _, err := s.SaveRides(ctx, []RideChange{r})
+			return err
+		},
+		func() error {
+			_, err := s.SaveTodo(ctx, TodoChange{What: p("it's due"), PartID: p(int64(1)), DueOn: &feb})
+			return err
+		},
+		func() error { _, err := s.UpdateVisit(ctx, 1, VisitChange{Advice: p("later")}); return err },
+		func() error { _, err := s.UpdateVisit(ctx, 1, VisitChange{AdviceDone: p(true)}); return err },
+		func() error {
+			_, err := s.SaveEntry(ctx, EntryChange{Bike: p("Road"), PartID: p(int64(1)), On: &feb, Kind: p("crash"), What: p("it's bent")})
+			return err
+		},
+		func() error { _, err := s.RemoveEntry(ctx, 1); return err }, // takes its checks along
 		func() error {
 			_, err := s.SaveWax(ctx, WaxChange{Name: p("Pot"), FilledOn: &jan, PastJob: "Wax", LastsFactor: p(1.5), Add: []maintenance.Additive{{Product: "it's a chip", Pieces: 1, AddedOn: "2026-01-02"}}})
 			return err

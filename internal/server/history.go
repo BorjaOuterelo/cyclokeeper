@@ -16,7 +16,7 @@ import (
 
 type historyIn struct {
 	Bike   string `json:"bike,omitempty" jsonschema:"only this bike"`
-	Job    string `json:"job,omitempty" jsonschema:"only this: a job, one-off work such as true rear wheel, or a type of part such as chain or tyres, to see when it was changed"`
+	Job    string `json:"job,omitempty" jsonschema:"only this: a job, one-off work such as true rear wheel, a type of part such as chain or tyres to see when it was changed, or what a diary entry is about, such as crash or helmet"`
 	PartID int64  `json:"part_id,omitempty" jsonschema:"only this part"`
 	Limit  int    `json:"limit,omitempty" jsonschema:"how many to return, newest first; 50 if omitted, 500 at most"`
 }
@@ -53,6 +53,7 @@ type historyOut struct {
 	More        int             `json:"more,omitempty" jsonschema:"how many older services were left out"`
 	Summary     []recapOut      `json:"summary,omitempty" jsonschema:"when it was last done and how long it lasts, over the whole log; top-ups not counted"`
 	PartChanges []partChangeOut `json:"part_changes,omitempty" jsonschema:"for a type of part: each one that was on, newest first"`
+	Entries     []noteOut       `json:"entries,omitempty" jsonschema:"what the user noted in the diary about it, such as a crash or a purchase, newest first"`
 	Note        string          `json:"note,omitempty"`
 }
 
@@ -86,6 +87,10 @@ func (t *tools) history(ctx context.Context, _ *mcp.CallToolRequest, in historyI
 	if err != nil {
 		return nil, out, err
 	}
+	if out.Entries, err = t.entriesAbout(ctx, in); err != nil {
+		return nil, out, err
+	}
+	out.Entries = out.Entries[:min(limit, len(out.Entries))]
 	pick := func(w maintenance.Work) bool { return key(w.Job) == key(name) }
 	parts, err := t.store.Parts(ctx)
 	if err != nil {
@@ -107,7 +112,7 @@ func (t *tools) history(ctx context.Context, _ *mcp.CallToolRequest, in historyI
 		switch {
 		case noType != nil && len(similar) > 0:
 			notes = append(notes, fmt.Sprintf("no job is called %q; this is for: %s", name, strings.Join(similar, ", ")))
-		case noType != nil && len(visits) == 0:
+		case noType != nil && len(visits) == 0 && len(out.Entries) == 0:
 			return nil, out, nothingCalled(name, in.Bike, jobs, all)
 		case noType == nil && len(out.PartChanges) == 0:
 			notes = append(notes, fmt.Sprintf("no %s was ever recorded here", strings.ToLower(name)))

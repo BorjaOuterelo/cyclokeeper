@@ -363,9 +363,10 @@ type fitPartIn struct {
 }
 
 type fitPartOut struct {
-	Fitted   partOut  `json:"fitted"`
-	Replaced *partOut `json:"replaced,omitempty"`
-	Warnings []string `json:"warnings,omitempty" jsonschema:"ask the user about these"`
+	Fitted    partOut   `json:"fitted"`
+	Replaced  *partOut  `json:"replaced,omitempty"`
+	MaySettle []todoOut `json:"may_settle,omitempty" jsonschema:"open to-dos that this may have settled: ask the user, and close them with save_todo"`
+	Warnings  []string  `json:"warnings,omitempty" jsonschema:"ask the user about these"`
 }
 
 func (t *tools) fitPart(ctx context.Context, _ *mcp.CallToolRequest, in fitPartIn) (*mcp.CallToolResult, fitPartOut, error) {
@@ -400,6 +401,12 @@ func (t *tools) fitPart(ctx context.Context, _ *mcp.CallToolRequest, in fitPartI
 		o := t.toPartOut(*old, nil)
 		out.Replaced = &o
 	}
+	l, err := t.readLogbook(ctx, nil, nil)
+	if err != nil {
+		return nil, out, err
+	}
+	u, _ := p.Fitted()
+	out.MaySettle = l.maySettle(u.Bike, p.ID, p.Type)
 	out.Warnings, err = t.billDoubts(ctx, p.ID)
 	return nil, out, err
 }
@@ -501,7 +508,8 @@ func (t *tools) addPastPart(ctx context.Context, _ *mcp.CallToolRequest, in addP
 }
 
 type importLineIn struct {
-	Type       string   `json:"type" jsonschema:"such as Chain or Front Tire, or Other with a name"`
+	PartID     int64    `json:"part_id,omitempty" jsonschema:"to add a past stretch to a part already listed; omit for a new part"`
+	Type       string   `json:"type,omitempty" jsonschema:"for a new part, such as Chain or Front Tire, or Other with a name"`
 	DistanceKm *float64 `json:"distance_km,omitempty" jsonschema:"km the part has done on this bike; required unless spare"`
 	Spare      bool     `json:"spare,omitempty" jsonschema:"true for a new part on the shelf that was never on a bike"`
 	Current    bool     `json:"current,omitempty" jsonschema:"true if it is on the bike now"`
@@ -527,6 +535,10 @@ func (t *tools) importParts(ctx context.Context, _ *mcp.CallToolRequest, in impo
 	var list []store.ImportedPart
 	for i, l := range in.Parts {
 		switch {
+		case l.PartID != 0 && (l.Current || l.Spare):
+			return nil, listPartsOut{}, fmt.Errorf("line %d: part_id is only for a past stretch; to put that part on the bike, use fit_part", i+1)
+		case l.PartID == 0 && l.Type == "":
+			return nil, listPartsOut{}, fmt.Errorf("line %d needs the type of the part", i+1)
 		case l.Current && l.Keep:
 			return nil, listPartsOut{}, fmt.Errorf("line %d: a part is on the bike or on the shelf, not both", i+1)
 		case l.Current && in.OdometerKm == nil:
@@ -539,9 +551,11 @@ func (t *tools) importParts(ctx context.Context, _ *mcp.CallToolRequest, in impo
 			return nil, listPartsOut{}, fmt.Errorf("line %d: %w", i+1, err)
 		}
 		p := store.ImportedPart{Current: l.Current, Spare: l.Spare, PastUse: store.PastUse{
-			Part: store.PartRef{Type: l.Type, PartChange: details}, DistanceKm: deref(l.DistanceKm), Reason: string(l.Reason)}}
-		retired := !l.Current && !l.Keep && !l.Spare
-		p.Part.Retired = &retired
+			Part: store.PartRef{ID: l.PartID, Type: l.Type, PartChange: details}, DistanceKm: deref(l.DistanceKm), Reason: string(l.Reason)}}
+		if l.PartID == 0 {
+			retired := !l.Current && !l.Keep && !l.Spare
+			p.Part.Retired = &retired
+		}
 		if p.FittedOn, err = t.optionalDate(l.FittedOn); err != nil {
 			return nil, listPartsOut{}, fmt.Errorf("line %d: %w", i+1, err)
 		}
@@ -566,7 +580,7 @@ func (t *tools) importParts(ctx context.Context, _ *mcp.CallToolRequest, in impo
 		return nil, out, err
 	}
 	log, err := t.store.KnownOdometers(ctx)
-	out.Warnings = append(out.Warnings, clashTexts(maintenance.ClashesWith(maintenance.Known(nil, nil, parts, nil), log))...)
+	out.Warnings = append(out.Warnings, clashTexts(maintenance.ClashesWith(maintenance.Known(nil, nil, parts, nil, nil), log))...)
 	return nil, out, err
 }
 

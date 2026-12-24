@@ -34,8 +34,8 @@ func (l Logged) Validate() error {
 }
 
 // Known puts together every odometer in the log: the saved readings, and those
-// that came with a service, a part or the start of a job.
-func Known(readings []Logged, visits []Visit, parts []Part, jobs []Job) []Logged {
+// that came with a service, a part, the start of a job or a diary entry.
+func Known(readings []Logged, visits []Visit, parts []Part, jobs []Job, entries []Entry) []Logged {
 	out := slices.Clone(readings)
 	for _, v := range visits {
 		if v.OdometerKm != nil {
@@ -56,6 +56,11 @@ func Known(readings []Logged, visits []Visit, parts []Part, jobs []Job) []Logged
 	for _, j := range jobs {
 		if j.StartKm != nil {
 			out = append(out, Logged{Bike: j.Bike, Km: *j.StartKm, On: j.StartOn, Record: fmt.Sprintf("start of %q", j.Name)})
+		}
+	}
+	for _, e := range entries {
+		if e.OdometerKm != nil {
+			out = append(out, Logged{Bike: e.Bike, Km: *e.OdometerKm, On: &e.On, Record: fmt.Sprintf("diary entry %d", e.ID)})
 		}
 	}
 	return out

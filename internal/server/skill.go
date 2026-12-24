@@ -18,7 +18,7 @@ import (
 const (
 	skillsExtension  = "io.modelcontextprotocol/skills"
 	skillName        = "bike-maintenance"
-	skillDescription = "How to track bike maintenance with Cyclokeeper: what is due, logging services and chain waxing, wax pots and additives, wet rides, and parts. Use it when the user talks about their bikes' upkeep or parts, or asks for advice on waxing."
+	skillDescription = "How to track bike maintenance with Cyclokeeper: what is due, logging services and chain waxing, wax pots and additives, wet rides, parts, to-dos and the bike's diary. Use it when the user talks about their bikes' upkeep or parts, or asks for advice on waxing."
 	skillRoot        = "skill://" + skillName + "/"
 	skillURI         = skillRoot + "SKILL.md"
 )
@@ -34,6 +34,7 @@ Read the file for the task at hand first. They are the same texts that the get_g
 - [parts.md](parts.md): fitting, swapping, sharing, importing or merging parts, and trainers.
 - [wet_rides.md](wet_rides.md): rain, mud and how they count.
 - [wax.md](wax.md): waxing, pots, additives, intervals and any advice about them.
+- [diary.md](diary.md): crashes, purchases, to-dos, and a summary of a bike for others.
 `
 
 type skillFile struct {

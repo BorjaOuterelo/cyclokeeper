@@ -18,9 +18,10 @@ type spendingIn struct {
 
 type yearSpendingOut struct {
 	Year     int     `json:"year,omitempty" jsonschema:"missing for what has no date"`
-	Total    float64 `json:"total" jsonschema:"services and parts, each amount once"`
+	Total    float64 `json:"total" jsonschema:"services, parts and other, each amount once"`
 	Services float64 `json:"services"`
 	Parts    float64 `json:"parts" jsonschema:"parts bought that year, without those on the bill of a service"`
+	Other    float64 `json:"other,omitempty" jsonschema:"from diary entries, such as a helmet or a bike fit"`
 	NoPrice  int     `json:"parts_without_price,omitempty" jsonschema:"new parts whose price is not known, so the total is too low; tell the user"`
 	Bikes    float64 `json:"bikes_bought,omitempty" jsonschema:"whole bikes, not in the total"`
 	Sales    float64 `json:"bikes_sold,omitempty" jsonschema:"what sold bikes brought in, not in the total"`
@@ -29,7 +30,7 @@ type yearSpendingOut struct {
 type expenseOut struct {
 	Date   string   `json:"date,omitempty"`
 	Bike   string   `json:"bike,omitempty"`
-	Kind   string   `json:"kind" jsonschema:"service, part, bike or sale"`
+	Kind   string   `json:"kind" jsonschema:"service, part, bike, sale or other"`
 	What   string   `json:"what"`
 	Amount *float64 `json:"amount,omitempty" jsonschema:"missing if the price is not known"`
 }
@@ -61,11 +62,15 @@ func (t *tools) showSpending(ctx context.Context, _ *mcp.CallToolRequest, in spe
 	if err != nil {
 		return nil, out, err
 	}
-	expenses := slices.DeleteFunc(maintenance.Expenses(bikes, visits, parts), func(e maintenance.Expense) bool {
+	entries, err := t.store.Entries(ctx)
+	if err != nil {
+		return nil, out, err
+	}
+	expenses := slices.DeleteFunc(maintenance.Expenses(bikes, visits, parts, entries), func(e maintenance.Expense) bool {
 		return (in.Bike != "" && key(e.Bike) != key(in.Bike)) || (in.Year != 0 && (e.On == nil || e.On.Year() != in.Year))
 	})
 	for _, y := range maintenance.Spending(expenses) {
-		out.Years = append(out.Years, yearSpendingOut{y.Year, y.Total(), y.Services, y.Parts, y.NoPrice, y.Bikes, y.Sales})
+		out.Years = append(out.Years, yearSpendingOut{y.Year, y.Total(), y.Services, y.Parts, y.Other, y.NoPrice, y.Bikes, y.Sales})
 	}
 	if in.Year != 0 {
 		for _, e := range expenses {

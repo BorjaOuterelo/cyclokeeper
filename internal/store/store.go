@@ -245,6 +245,38 @@ CREATE TABLE ride_hours (
 	source  TEXT NOT NULL DEFAULT '',
 	UNIQUE (bike_id, since, until)
 );
+`, `
+CREATE TABLE entries (
+	id          INTEGER PRIMARY KEY,
+	bike_id     INTEGER REFERENCES bikes(id),
+	part_id     INTEGER REFERENCES parts(id) ON DELETE SET NULL,
+	happened_on TEXT NOT NULL,
+	kind        TEXT NOT NULL,
+	what        TEXT NOT NULL,
+	odometer_km REAL,
+	cost        REAL,
+	link        TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE todos (
+	id       INTEGER PRIMARY KEY,
+	bike_id  INTEGER REFERENCES bikes(id),
+	part_id  INTEGER REFERENCES parts(id) ON DELETE SET NULL,
+	visit_id INTEGER UNIQUE REFERENCES visits(id) ON DELETE CASCADE,
+	entry_id INTEGER REFERENCES entries(id) ON DELETE CASCADE,
+	what     TEXT NOT NULL,
+	buy      INTEGER NOT NULL DEFAULT 0,
+	due_on   TEXT,
+	due_km   REAL,
+	added_on TEXT NOT NULL,
+	done_on  TEXT
+);
+-- Advice is open as long as it has an open to-do.
+INSERT INTO todos (bike_id, visit_id, what, added_on) SELECT bike_id, id, advice, done_on FROM visits WHERE advice <> '' AND NOT advice_done;
+ALTER TABLE visits DROP COLUMN advice_done;
+-- Earlier changes were noted with the old columns and types of part, so they can
+-- no longer be undone.
+DELETE FROM undo_log;
+DELETE FROM changes;
 `}
 
 // Store is safe for concurrent use.
@@ -350,6 +382,7 @@ func scanBike(r *sql.Rows) (b Bike, err error) {
 
 // BikeChange describes an edit. Nil fields keep their value.
 type BikeChange struct {
+	New      bool // the bike is not there yet
 	NewName  *string
 	Retired  *bool
 	Kind     *string
@@ -372,9 +405,24 @@ type BikeChange struct {
 }
 
 // UpdateBike changes a bike's details, renames it, or retires it and brings it
-// back. A retired bike keeps its history and gets no reminders.
+// back. A retired bike keeps its history and gets no reminders. With New it adds
+// the bike first.
 func (s *Store) UpdateBike(ctx context.Context, name string, c BikeChange) error {
-	return s.inTx(ctx, "update bike "+name, func(tx *sql.Tx) error {
+	name = strings.TrimSpace(name)
+	what := "update bike " + name
+	if c.New {
+		what = "add bike " + name
+	}
+	return s.inTx(ctx, what, func(tx *sql.Tx) error {
+		if c.New && name != "" {
+			res, err := tx.ExecContext(ctx, "INSERT INTO bikes (name) VALUES (?) ON CONFLICT DO NOTHING", name)
+			if err != nil {
+				return err
+			}
+			if n, err := res.RowsAffected(); err != nil || n == 0 {
+				return fmt.Errorf("there is already a bike called %s; leave new out to change it", name)
+			}
+		}
 		id, name, err := findBike(ctx, tx, name)
 		if err != nil {
 			return err

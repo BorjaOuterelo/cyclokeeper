@@ -19,7 +19,7 @@ func jobNamed(t *testing.T, jobs []dueOut, name string) dueOut {
 func TestLogServiceSaysWhenNext(t *testing.T) {
 	srv, _ := start(t) // 2026-05-01
 	c := connect(t, srv.URL)
-	c.must("add_bike", obj{"name": "Road"}, nil)
+	c.must("save_bike", obj{"bike": "Road", "new": true}, nil)
 	c.must("save_job", obj{"bike": "Road", "job": "Wax chain", "every_km": 300, "part_type": "Chain"}, nil)
 	c.must("save_job", obj{"bike": "Road", "job": "Sealant", "every_days": 90}, nil)
 	c.must("fit_part", obj{"bike": "Road", "type": "Chain", "name": "A", "odometer_km": 4000, "date": "2026-04-01"}, nil)
@@ -40,14 +40,14 @@ func TestLogServiceSaysWhenNext(t *testing.T) {
 func TestSaveOdometersSaysWhatIsDue(t *testing.T) {
 	srv, _ := start(t)
 	c := connect(t, srv.URL)
-	c.must("add_bike", obj{"name": "Road"}, nil)
+	c.must("save_bike", obj{"bike": "Road", "new": true}, nil)
 	c.must("save_job", obj{"bike": "Road", "job": "Wax chain", "every_km": 300, "wet_factor": 3}, nil)
 	c.must("save_job", obj{"bike": "Road", "job": "Bolts", "every_km": 3000}, nil)
 	c.must("log_service", obj{"bike": "Road", "odometer_km": 1000, "date": "2026-04-01", "work": []obj{{"job": "Wax chain"}, {"job": "Bolts"}}, "advice": "new tyres soon"}, nil)
-	c.must("import_rides", obj{"rides": []obj{{"bike": "Road", "date": "2026-03-20", "km": 50}, {"bike": "Road", "date": "2026-04-20", "km": 50, "title": "Coast"}}}, nil)
+	c.must("save_rides", obj{"rides": []obj{{"bike": "Road", "date": "2026-03-20", "km": 50}, {"bike": "Road", "date": "2026-04-20", "km": 50, "title": "Coast"}}}, nil)
 	var out saveOdometersOut
 	c.must("save_odometers", obj{"readings": []obj{{"bike": "Road", "km": 1310}}}, &out)
-	if len(out.Odometers) != 1 || len(out.Due) != 1 || out.Due[0].Job != "Wax chain" || out.Due[0].Status != "due" || out.Fine != 1 || len(out.Advice) != 1 {
+	if len(out.Odometers) != 1 || len(out.Due) != 1 || out.Due[0].Job != "Wax chain" || out.Due[0].Status != "due" || out.Fine != 1 || len(out.Todos) != 1 {
 		t.Errorf("answer = %+v", out)
 	}
 	if len(out.AskAbout) != 1 || out.AskAbout[0].Title != "Coast" {
@@ -64,7 +64,7 @@ func TestListDueAhead(t *testing.T) {
 	srv, _ := start(t) // 2026-05-01
 	c := connect(t, srv.URL)
 	for _, b := range []string{"Road", "Gravel", "Town"} {
-		c.must("add_bike", obj{"name": b}, nil)
+		c.must("save_bike", obj{"bike": b, "new": true}, nil)
 		c.must("save_job", obj{"bike": b, "job": "Bolts", "every_km": 1000}, nil)
 	}
 	c.must("save_job", obj{"bike": "Road", "job": "Sealant", "every_days": 40}, nil)
@@ -111,7 +111,7 @@ func TestListDueAhead(t *testing.T) {
 func TestHowLongPartsLast(t *testing.T) {
 	srv, _ := start(t)
 	c := connect(t, srv.URL)
-	c.must("add_bike", obj{"name": "Road"}, nil)
+	c.must("save_bike", obj{"bike": "Road", "new": true}, nil)
 	c.must("import_parts", obj{"bike": "Road", "odometer_km": 9000, "parts": []obj{
 		{"type": "Rear Tire", "distance_km": 3000, "fitted_on": "2025-01-01", "removed_on": "2025-04-11", "reason": "worn"},
 		{"type": "Rear Tire", "distance_km": 5000, "fitted_on": "2025-04-11", "removed_on": "2025-10-28", "reason": "worn"},
@@ -132,7 +132,7 @@ func TestHowLongPartsLast(t *testing.T) {
 func TestKmPerMonth(t *testing.T) {
 	srv, _ := start(t)
 	c := connect(t, srv.URL)
-	c.must("add_bike", obj{"name": "Road"}, nil)
+	c.must("save_bike", obj{"bike": "Road", "new": true}, nil)
 	c.must("save_odometers", obj{"readings": []obj{{"bike": "Road", "km": 100, "date": "2026-03-01"}, {"bike": "Road", "km": 400, "date": "2026-03-31"}, {"bike": "Road", "km": 900, "date": "2026-04-30"}}}, nil)
 	var out odometersOut
 	c.must("list_odometers", obj{}, &out)
@@ -150,11 +150,11 @@ func TestSavedBikeIsRepeatedBack(t *testing.T) {
 	srv, _ := start(t)
 	c := connect(t, srv.URL)
 	var out savedBikeOut
-	c.must("add_bike", obj{"name": "Road"}, &out)
+	c.must("save_bike", obj{"bike": "Road", "new": true}, &out)
 	if out.Bike.Name != "Road" || len(out.Bikes) != 1 {
 		t.Errorf("added = %+v", out)
 	}
-	c.must("update_bike", obj{"bike": "road", "new_name": "Racer", "size": "54"}, &out)
+	c.must("save_bike", obj{"bike": "road", "new_name": "Racer", "size": "54"}, &out)
 	if out.Bike.Name != "Racer" || out.Bike.Size != "54" {
 		t.Errorf("updated = %+v", out)
 	}
@@ -163,7 +163,7 @@ func TestSavedBikeIsRepeatedBack(t *testing.T) {
 func TestWhenDidILast(t *testing.T) {
 	srv, _ := start(t) // 2026-05-01
 	c := connect(t, srv.URL)
-	c.must("add_bike", obj{"name": "Road"}, nil)
+	c.must("save_bike", obj{"bike": "Road", "new": true}, nil)
 	c.must("save_job", obj{"bike": "Road", "job": "Sealant", "every_days": 90}, nil)
 	c.must("save_job", obj{"bike": "Road", "job": "Wax chain", "every_km": 300}, nil)
 	c.must("log_service", obj{"bike": "Road", "job": "Sealant", "date": "2025-12-01", "odometer_km": 500}, nil)
@@ -215,7 +215,7 @@ func TestWhenDidILast(t *testing.T) {
 func TestTheOnlyPotIsNamed(t *testing.T) {
 	srv, _ := start(t)
 	c := connect(t, srv.URL)
-	c.must("add_bike", obj{"name": "Road"}, nil)
+	c.must("save_bike", obj{"bike": "Road", "new": true}, nil)
 	c.must("save_job", obj{"bike": "Road", "job": "Wax chain", "every_km": 300}, nil)
 	c.must("save_wax", obj{"name": "Pot 1", "filled_on": "2026-04-01"}, nil)
 	var out logServiceOut
@@ -233,7 +233,7 @@ func TestTheOnlyPotIsNamed(t *testing.T) {
 func TestFitSetByParts(t *testing.T) {
 	srv, _ := start(t)
 	c := connect(t, srv.URL)
-	c.must("add_bike", obj{"name": "Road"}, nil)
+	c.must("save_bike", obj{"bike": "Road", "new": true}, nil)
 	c.must("import_parts", obj{"bike": "Road", "odometer_km": 100, "parts": []obj{{"type": "Rear Wheel", "distance_km": 0, "keep": true}}}, nil)
 	var out fitSetOut
 	c.must("fit_set", obj{"set": "Winter", "bike": "Road", "odometer_km": 100, "part_ids": []int{1}}, &out)
@@ -270,7 +270,7 @@ func TestToolsSayWhatTheyAre(t *testing.T) {
 		}
 	}
 	slices.Sort(destructive)
-	if want := []string{"correct_use", "delete_part", "delete_service", "merge_parts", "save_job", "undo_last", "update_bike", "update_part", "update_service"}; !slices.Equal(destructive, want) {
+	if want := []string{"correct_use", "delete_part", "delete_service", "merge_parts", "save_bike", "save_entry", "save_job", "save_todo", "undo_last", "update_part", "update_service"}; !slices.Equal(destructive, want) {
 		t.Errorf("destructive = %q", destructive)
 	}
 }
@@ -291,7 +291,7 @@ func TestTheCoreComesFirst(t *testing.T) {
 func TestHistoryOfAJobNamedLikeAPart(t *testing.T) {
 	srv, _ := start(t)
 	c := connect(t, srv.URL)
-	c.must("add_bike", obj{"name": "Road"}, nil)
+	c.must("save_bike", obj{"bike": "Road", "new": true}, nil)
 	c.must("save_job", obj{"bike": "Road", "job": "Fork", "every_days": 365}, nil)
 	c.must("log_service", obj{"bike": "Road", "job": "Fork"}, nil)
 	c.must("fit_part", obj{"bike": "Road", "type": "Fork", "odometer_km": 100}, nil)

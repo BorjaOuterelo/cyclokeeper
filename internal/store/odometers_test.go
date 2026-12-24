@@ -5,8 +5,6 @@ import (
 	"database/sql"
 	"path/filepath"
 	"testing"
-
-	"github.com/BorjaOuterelo/cyclokeeper/internal/maintenance"
 )
 
 func TestOdometers(t *testing.T) {
@@ -48,39 +46,6 @@ func TestOdometers(t *testing.T) {
 	}
 	if got, _ := s.Odometers(ctx, "", nil); len(got) != 1 || got[0].Bike != "Road" {
 		t.Errorf("after undoing the bike: %+v", got)
-	}
-}
-
-func TestImportRides(t *testing.T) {
-	s := withWax(t)
-	ctx := t.Context()
-	if _, err := s.SaveRide(ctx, 0, wetRide); err != nil { // has a source id
-		t.Fatal(err)
-	}
-	again := maintenance.Ride{Bike: "Road", On: wetRide.On, Km: wetRide.Km, Hours: 2, Title: "Mud", SourceID: wetRide.SourceID}
-	other := maintenance.Ride{Bike: "Road", On: on("2026-02-02"), Km: 30}
-	added, updated, err := s.ImportRides(ctx, []maintenance.Ride{again, other})
-	if err != nil || added != 1 || updated != 1 {
-		t.Fatalf("%d added, %d updated, %v", added, updated, err)
-	}
-	if added, updated, err = s.ImportRides(ctx, []maintenance.Ride{again, other}); err != nil || added != 0 || updated != 2 {
-		t.Errorf("again: %d added, %d updated, %v", added, updated, err)
-	}
-	rides, _ := s.Rides(ctx, "", nil)
-	if len(rides) != 2 || rides[0].WetKnown || !rides[1].Wet || !rides[1].WetKnown || rides[1].Note != "it's muddy" || rides[1].Hours != 2 {
-		t.Errorf("rides = %+v", rides)
-	}
-	if _, err := s.SaveRide(ctx, rides[0].ID, maintenance.Ride{Bike: "Road", On: other.On, Km: 30, Wet: true}); err != nil {
-		t.Fatal(err)
-	}
-	if rides, _ = s.Rides(ctx, "", nil); !rides[0].Wet || !rides[0].WetKnown {
-		t.Errorf("after asking: %+v", rides[0])
-	}
-	if _, _, err := s.ImportRides(ctx, []maintenance.Ride{{Bike: "Road", On: other.On, Km: 5}, {Bike: "Road", On: other.On, Km: 9000}}); err == nil {
-		t.Error("9000 km accepted")
-	}
-	if rides, _ = s.Rides(ctx, "", nil); len(rides) != 2 {
-		t.Errorf("part of a bad list was saved: %d", len(rides))
 	}
 }
 

@@ -5,8 +5,8 @@ import "testing"
 func TestSavedOdometersAnswerLater(t *testing.T) {
 	srv, now := start(t) // 2026-05-01
 	c := connect(t, srv.URL)
-	c.must("add_bike", obj{"name": "Road"}, nil)
-	c.must("add_bike", obj{"name": "Turbo"}, nil)
+	c.must("save_bike", obj{"bike": "Road", "new": true}, nil)
+	c.must("save_bike", obj{"bike": "Turbo", "new": true}, nil)
 	c.must("save_job", obj{"bike": "Road", "job": "Wax chain", "every_km": 300, "part_type": "Chain"}, nil)
 	c.must("save_job", obj{"bike": "Road", "job": "Check bolts", "every_km": 300, "start_date": "2026-04-01", "start_km": 1000}, nil)
 	c.must("fit_part", obj{"bike": "Road", "type": "Chain", "odometer_km": 1000, "date": "2026-04-01"}, nil)
@@ -65,18 +65,19 @@ func TestSavedOdometersAnswerLater(t *testing.T) {
 func TestImportedRidesAreAskedAbout(t *testing.T) {
 	srv, _ := start(t)
 	c := connect(t, srv.URL)
-	c.must("add_bike", obj{"name": "Road"}, nil)
+	c.must("save_bike", obj{"bike": "Road", "new": true}, nil)
 	rides := obj{"rides": []obj{{"bike": "Road", "date": "2026-04-01", "km": 40, "hours": 1.5, "title": "Hills", "ride_id": "a"}, {"bike": "Road", "date": "2026-04-02", "km": 20, "ride_id": "b"}}}
-	var n importRidesOut
-	c.must("import_rides", rides, &n)
-	if n != (importRidesOut{Added: 2}) {
+	var n saveRidesOut
+	c.must("save_rides", rides, &n)
+	if n.Added != 2 || n.Updated != 0 {
 		t.Errorf("first: %+v", n)
 	}
-	c.must("import_rides", rides, &n)
-	if n != (importRidesOut{Updated: 2}) {
+	n = saveRidesOut{}
+	c.must("save_rides", rides, &n)
+	if n.Added != 0 || n.Updated != 2 {
 		t.Errorf("second: %+v", n)
 	}
-	c.must("log_ride", obj{"bike": "Road", "date": "2026-04-01", "km": 40, "wet": true, "ride_id": "a"}, nil)
+	c.must("save_rides", obj{"rides": []obj{{"bike": "Road", "date": "2026-04-01", "km": 40, "wet": true, "ride_id": "a"}}}, nil)
 	var got listRidesOut
 	c.must("list_rides", obj{"limit": 1}, &got)
 	if len(got.Rides) != 1 || got.More != 1 || !got.Rides[0].Unasked {
@@ -86,7 +87,7 @@ func TestImportedRidesAreAskedAbout(t *testing.T) {
 	if r := got.Rides[1]; r.Unasked || !r.Wet || r.Title != "Hills" || r.Hours != 1.5 {
 		t.Errorf("answered: %+v", r)
 	}
-	if c.call("import_rides", obj{"rides": []obj{}}, nil) || c.call("import_rides", obj{"rides": []obj{{"bike": "Road", "km": 1}}}, nil) {
+	if c.call("save_rides", obj{"rides": []obj{}}, nil) || c.call("save_rides", obj{"rides": []obj{{"bike": "Road", "km": 1}}}, nil) {
 		t.Error("empty or undated list accepted")
 	}
 }

@@ -36,6 +36,7 @@ func New(o Options) http.Handler {
 	s := mcp.NewServer(&mcp.Implementation{Name: "cyclokeeper", Title: "Cyclokeeper", Version: o.Version},
 		&mcp.ServerOptions{Instructions: instructions, Capabilities: skillCapabilities()})
 	(&tools{store: o.Store, now: o.Now}).register(s)
+	s.AddReceivingMiddleware(hideOldTools)
 	if err := registerSkill(s); err != nil {
 		panic(fmt.Sprintf("skill: %v", err)) // a mistake in the code, caught by any test
 	}

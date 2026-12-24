@@ -31,7 +31,7 @@ func (c client) refused(tool string, args obj, says ...string) {
 func TestContradictingOdometers(t *testing.T) {
 	srv, _ := start(t) // 2026-05-01
 	c := connect(t, srv.URL)
-	c.must("add_bike", obj{"name": "Road"}, nil)
+	c.must("save_bike", obj{"bike": "Road", "new": true}, nil)
 	c.must("save_job", obj{"bike": "Road", "job": "Check bolts", "every_km": 1000}, nil)
 	c.must("save_job", obj{"bike": "Road", "job": "Wax chain", "every_km": 1000, "part_type": "Chain"}, nil)
 	c.must("fit_part", obj{"bike": "Road", "type": "Chain", "odometer_km": 100, "date": "2026-01-01", "replace_after_km": 3000}, nil)
@@ -84,7 +84,7 @@ func TestContradictingOdometers(t *testing.T) {
 func TestUnknownNamesAreNamed(t *testing.T) {
 	srv, _ := start(t)
 	c := connect(t, srv.URL)
-	c.must("add_bike", obj{"name": "Road"}, nil)
+	c.must("save_bike", obj{"bike": "Road", "new": true}, nil)
 	c.must("save_job", obj{"bike": "Road", "job": "Fork", "every_hours": 50}, nil)
 	c.refused("list_rides", obj{"bike": "Raod"}, "known bikes: Road")
 	c.refused("list_due", obj{"hours": []obj{{"bike": "Road", "job": "Frok", "hours": 5}}}, "jobs of Road: Fork")
@@ -96,7 +96,7 @@ func TestUnknownNamesAreNamed(t *testing.T) {
 func TestAServiceLoggedTwice(t *testing.T) {
 	srv, _ := start(t)
 	c := connect(t, srv.URL)
-	c.must("add_bike", obj{"name": "Road"}, nil)
+	c.must("save_bike", obj{"bike": "Road", "new": true}, nil)
 	c.must("save_job", obj{"bike": "Road", "job": "Sealant", "every_days": 90}, nil)
 	var out logServiceOut
 	c.must("log_service", obj{"bike": "Road", "job": "Sealant", "date": "2026-04-01"}, &out)
@@ -112,8 +112,8 @@ func TestAServiceLoggedTwice(t *testing.T) {
 func TestSaveJobTellsWhatItDid(t *testing.T) {
 	srv, _ := start(t)
 	c := connect(t, srv.URL)
-	c.must("add_bike", obj{"name": "Road"}, nil)
-	c.must("add_bike", obj{"name": "Gravel"}, nil)
+	c.must("save_bike", obj{"bike": "Road", "new": true}, nil)
+	c.must("save_bike", obj{"bike": "Gravel", "new": true}, nil)
 	save := func(args obj) savedJobOut {
 		t.Helper()
 		var out savedJobOut
@@ -141,15 +141,15 @@ func TestSaveJobTellsWhatItDid(t *testing.T) {
 func TestClearingThroughTools(t *testing.T) {
 	srv, _ := start(t)
 	c := connect(t, srv.URL)
-	c.must("add_bike", obj{"name": "Road"}, nil)
-	c.must("update_bike", obj{"bike": "Road", "price": 1500}, nil)
-	c.must("update_bike", obj{"bike": "Road", "clear": []string{"price"}}, nil)
+	c.must("save_bike", obj{"bike": "Road", "new": true}, nil)
+	c.must("save_bike", obj{"bike": "Road", "price": 1500}, nil)
+	c.must("save_bike", obj{"bike": "Road", "clear": []string{"price"}}, nil)
 	var bike showBikeOut
 	c.must("show_bike", obj{"bike": "Road"}, &bike)
 	if bike.Bike.Price != nil {
 		t.Errorf("bike = %+v", bike.Bike)
 	}
-	c.refused("update_bike", obj{"bike": "Road", "clear": []string{"name"}}, "bought_on price")
+	c.refused("save_bike", obj{"bike": "Road", "clear": []string{"name"}}, "bought_on price")
 
 	c.must("save_job", obj{"bike": "Road", "job": "Bolts", "every_days": 30, "start_date": "2026-04-01"}, nil)
 	var job savedJobOut

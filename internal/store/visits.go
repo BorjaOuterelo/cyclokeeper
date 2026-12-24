@@ -43,6 +43,14 @@ func addVisit(ctx context.Context, tx *sql.Tx, v maintenance.Visit, others maint
 	if err := checkWaxDates(ctx, tx); err != nil {
 		return out, err
 	}
+	if err := saveAdvice(ctx, tx, v, true); err != nil {
+		return out, err
+	}
+	for _, id := range v.Closes {
+		if _, err := changeTodo(ctx, tx, TodoChange{ID: id, DoneOn: &v.DoneOn}); err != nil {
+			return out, err
+		}
+	}
 	return oneVisit(ctx, tx, v.ID)
 }
 
@@ -90,8 +98,11 @@ func (s *Store) UpdateVisit(ctx context.Context, id int64, c VisitChange) (out m
 		set(&v.DoneOn, c.DoneOn)
 		set(&v.DoneBy, c.DoneBy)
 		set(&v.Note, c.Note)
+		open := v.Advice == "" || !v.AdviceDone // new advice is open too
 		set(&v.Advice, c.Advice)
-		set(&v.AdviceDone, c.AdviceDone)
+		if c.AdviceDone != nil {
+			open = !*c.AdviceDone
+		}
 		for dst, n := range map[**float64]*float64{&v.OdometerKm: c.OdometerKm, &v.Cost: c.Cost, &v.LabourCost: c.LabourCost, &v.PartsCost: c.PartsCost} {
 			if n != nil {
 				*dst = n
@@ -112,9 +123,14 @@ func (s *Store) UpdateVisit(ctx context.Context, id int64, c VisitChange) (out m
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE visits SET done_on = ?, odometer_km = ?, done_by = ?, cost = ?, labour_cost = ?, parts_cost = ?,
-			note = ?, advice = ?, advice_done = ? WHERE id = ?`, v.DoneOn.Format(maintenance.DateLayout), v.OdometerKm, v.DoneBy,
-			v.Cost, v.LabourCost, v.PartsCost, v.Note, v.Advice, v.AdviceDone, id); err != nil {
+			note = ?, advice = ? WHERE id = ?`, v.DoneOn.Format(maintenance.DateLayout), v.OdometerKm, v.DoneBy,
+			v.Cost, v.LabourCost, v.PartsCost, v.Note, v.Advice, id); err != nil {
 			return err
+		}
+		if c.Advice != nil || c.AdviceDone != nil {
+			if err := saveAdvice(ctx, tx, v, open); err != nil {
+				return err
+			}
 		}
 		if c.Work != nil {
 			if _, err := tx.ExecContext(ctx, "DELETE FROM work WHERE visit_id = ?", id); err != nil {
@@ -131,6 +147,19 @@ func (s *Store) UpdateVisit(ctx context.Context, id int64, c VisitChange) (out m
 		return err
 	})
 	return out, err
+}
+
+// saveAdvice keeps the to-do of a visit in step with its advice.
+func saveAdvice(ctx context.Context, tx *sql.Tx, v maintenance.Visit, open bool) error {
+	advice := strings.TrimSpace(v.Advice)
+	if advice == "" || !open {
+		// The advice stays with the visit; only the to-do goes.
+		_, err := tx.ExecContext(ctx, "DELETE FROM todos WHERE visit_id = ?", v.ID)
+		return err
+	}
+	_, err := tx.ExecContext(ctx, `INSERT INTO todos (bike_id, visit_id, what, added_on) SELECT bike_id, id, ?, done_on FROM visits WHERE id = ?
+		ON CONFLICT (visit_id) DO UPDATE SET done_on = NULL, what = excluded.what WHERE done_on IS NOT NULL OR what <> excluded.what`, advice, v.ID)
+	return err
 }
 
 func odometerNotNeeded(ctx context.Context, tx *sql.Tx, v maintenance.Visit) error {
@@ -324,10 +353,9 @@ func (s *Store) PartWork(ctx context.Context) ([]PartWork, error) {
 
 // VisitFilter narrows History. Zero fields match everything.
 type VisitFilter struct {
-	Bike, Job  string
-	PartID     int64
-	OpenAdvice bool // only visits with advice still to follow
-	Limit      int
+	Bike, Job string
+	PartID    int64
+	Limit     int
 }
 
 // History lists visits, newest first. It fails on a name that does not exist: no
@@ -366,9 +394,8 @@ func history(ctx context.Context, q querier, f VisitFilter) ([]maintenance.Visit
 	return loadVisits(ctx, q, `WHERE (? = '' OR b.name = ?)
 		AND (? = '' OR EXISTS (SELECT 1 FROM work w JOIN jobs j ON j.id = w.job_id WHERE w.visit_id = v.id AND j.name = ?))
 		AND (? = 0 OR EXISTS (SELECT 1 FROM work w WHERE w.visit_id = v.id AND w.part_id = ?))
-		AND (NOT ? OR (v.advice <> '' AND NOT v.advice_done AND NOT b.retired))
 		ORDER BY v.done_on DESC, v.id DESC LIMIT ?`,
-		f.Bike, f.Bike, f.Job, f.Job, f.PartID, f.PartID, f.OpenAdvice, f.Limit)
+		f.Bike, f.Bike, f.Job, f.Job, f.PartID, f.PartID, f.Limit)
 }
 
 func oneVisit(ctx context.Context, q querier, id int64) (maintenance.Visit, error) {
@@ -390,7 +417,8 @@ func loadVisits(ctx context.Context, q querier, where string, args ...any) ([]ma
 		}
 		v.DoneOn, err = time.Parse(maintenance.DateLayout, doneOn)
 		return
-	}, `SELECT v.id, b.name, v.done_on, v.odometer_km, v.done_by, v.cost, v.labour_cost, v.parts_cost, v.note, v.advice, v.advice_done
+	}, `SELECT v.id, b.name, v.done_on, v.odometer_km, v.done_by, v.cost, v.labour_cost, v.parts_cost, v.note, v.advice,
+		v.advice <> '' AND NOT EXISTS (SELECT 1 FROM todos t WHERE t.visit_id = v.id AND t.done_on IS NULL)
 		FROM visits v JOIN bikes b ON b.id = v.bike_id `+where, args...)
 	if err != nil {
 		return nil, err

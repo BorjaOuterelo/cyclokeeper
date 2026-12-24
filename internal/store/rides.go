@@ -25,95 +25,129 @@ func scanRide(r *sql.Rows) (x maintenance.Ride, err error) {
 	return
 }
 
-// SaveRide notes the conditions of a ride, or corrects them if the ride is
-// already there, by id or by its id in the ride source. A note or weather left
-// empty then keeps its value.
-func (s *Store) SaveRide(ctx context.Context, id int64, ride maintenance.Ride) (out maintenance.Ride, err error) {
-	ride.Note, ride.SourceID = strings.TrimSpace(ride.Note), strings.TrimSpace(ride.SourceID)
-	ride.Weather.Condition = strings.TrimSpace(ride.Weather.Condition)
-	if err := ride.Validate(); err != nil {
-		return out, err
-	}
-	err = s.inTx(ctx, fmt.Sprintf("save ride of %s on %s", ride.On.Format(maintenance.DateLayout), ride.Bike), func(tx *sql.Tx) error {
-		bikeID, bike, err := findBike(ctx, tx, ride.Bike)
-		if err != nil {
-			return err
-		}
-		ride.Bike = bike
-		found, err := collect(ctx, tx, scanRide, selectRides+"WHERE r.id = ? OR (r.source_id <> '' AND r.source_id = ?)", id, ride.SourceID)
-		if err != nil {
-			return err
-		}
-		if len(found) > 1 {
-			return errors.New("that ride id belongs to another saved ride")
-		}
-		var key any
-		if len(found) == 1 {
-			old := found[0]
-			key = old.ID
-			ride.Hours, ride.Title = old.Hours, old.Title
-			ride.Note, ride.SourceID = cmp.Or(ride.Note, old.Note), cmp.Or(ride.SourceID, old.SourceID)
-			w := &ride.Weather
-			w.Condition = cmp.Or(w.Condition, old.Weather.Condition)
-			w.TemperatureC = cmp.Or(w.TemperatureC, old.Weather.TemperatureC)
-			w.Humidity = cmp.Or(w.Humidity, old.Weather.Humidity)
-			w.WindMs = cmp.Or(w.WindMs, old.Weather.WindMs)
-		} else if id != 0 {
-			return fmt.Errorf("ride %d: %w", id, ErrNotFound)
-		}
-		w := ride.Weather
-		ride.WetKnown = true
-		out = ride
-		return tx.QueryRowContext(ctx, `
-			INSERT INTO rides (id, bike_id, ridden_on, km, wet, note, source_id, condition, temperature_c, humidity, wind_ms)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-			ON CONFLICT (id) DO UPDATE SET bike_id = excluded.bike_id, ridden_on = excluded.ridden_on, km = excluded.km,
-				wet = excluded.wet, wet_known = 1, note = excluded.note, source_id = excluded.source_id, condition = excluded.condition,
-				temperature_c = excluded.temperature_c, humidity = excluded.humidity, wind_ms = excluded.wind_ms
-			RETURNING id`,
-			key, bikeID, ride.On.Format(maintenance.DateLayout), ride.Km, ride.Wet, ride.Note, ride.SourceID,
-			w.Condition, w.TemperatureC, w.Humidity, w.WindMs).Scan(&out.ID)
-	})
-	return out, err
+// RideChange describes a new ride, or what is new about one already saved. Fields
+// left empty keep their value.
+type RideChange struct {
+	ID       int64 // to change a saved ride
+	Bike     string
+	On       *time.Time
+	Km       *float64
+	Hours    float64
+	Title    string
+	Wet      *bool // the rider's answer; nil if nobody has said
+	Note     string
+	SourceID string
+	Weather  maintenance.Weather
 }
 
-// ImportRides adds rides from any ride log. One that is already there, by its
-// id in the source or by bike, day and km, is brought up to date and keeps what
-// the rider said about it. Either all are saved or none.
-func (s *Store) ImportRides(ctx context.Context, rides []maintenance.Ride) (added, updated int, err error) {
-	err = s.inTx(ctx, fmt.Sprintf("import %d rides", len(rides)), func(tx *sql.Tx) error {
-		for _, r := range rides {
-			on := r.On.Format(maintenance.DateLayout)
-			if err := r.Validate(); err != nil {
-				return fmt.Errorf("ride of %s on %s: %w", r.Bike, on, err)
+func (c RideChange) apply(r *maintenance.Ride) error {
+	for dst, v := range map[*string]string{&r.Bike: c.Bike, &r.Title: c.Title, &r.Note: c.Note, &r.SourceID: c.SourceID, &r.Weather.Condition: c.Weather.Condition} {
+		*dst = cmp.Or(strings.TrimSpace(v), *dst)
+	}
+	switch {
+	case r.Bike == "":
+		return errors.New("say on which bike")
+	case c.On == nil && r.On.IsZero():
+		return errors.New("say on which day")
+	}
+	set(&r.On, c.On)
+	set(&r.Km, c.Km)
+	r.Hours = cmp.Or(c.Hours, r.Hours)
+	if c.Wet != nil {
+		r.Wet, r.WetKnown = *c.Wet, true
+	}
+	w := &r.Weather
+	give(&w.TemperatureC, c.Weather.TemperatureC)
+	give(&w.Humidity, c.Weather.Humidity)
+	give(&w.WindMs, c.Weather.WindMs)
+	return r.Validate()
+}
+
+// SaveRides adds rides from any ride log, and what the rider says about them. One
+// that is already there is brought up to date: by its number, by its id in the
+// source or, without those, by bike, day and km. Either all are saved or none.
+func (s *Store) SaveRides(ctx context.Context, list []RideChange) (out []maintenance.Ride, added int, err error) {
+	what := fmt.Sprintf("save %d rides", len(list))
+	if len(list) == 1 {
+		what = "save a ride"
+	}
+	err = s.inTx(ctx, what, func(tx *sql.Tx) error {
+		done := map[int64]bool{}
+		for i, c := range list {
+			r, err := savedRide(ctx, tx, c, done)
+			isNew := r.ID == 0
+			if err == nil {
+				err = c.apply(&r)
 			}
-			bikeID, _, err := findBike(ctx, tx, r.Bike)
+			if err == nil {
+				r, err = writeRide(ctx, tx, r)
+			}
 			if err != nil {
+				if len(list) > 1 {
+					err = fmt.Errorf("ride %d of the list, nothing was saved: %w", i+1, err)
+				}
 				return err
 			}
-			r.SourceID, r.Title = strings.TrimSpace(r.SourceID), strings.TrimSpace(r.Title)
-			var id int64
-			err = tx.QueryRowContext(ctx, `SELECT id FROM rides WHERE (source_id <> '' AND source_id = ?)
-				OR (bike_id = ? AND ridden_on = ? AND abs(km - ?) < 0.05 AND (source_id = '' OR ? = '')) ORDER BY source_id = ? DESC LIMIT 1`,
-				r.SourceID, bikeID, on, r.Km, r.SourceID, r.SourceID).Scan(&id)
-			switch {
-			case err == nil:
-				updated++
-				_, err = tx.ExecContext(ctx, `UPDATE rides SET bike_id = ?, ridden_on = ?, km = ?, hours = coalesce(nullif(?, 0), hours),
-					title = coalesce(nullif(?, ''), title), source_id = coalesce(nullif(?, ''), source_id) WHERE id = ?`,
-					bikeID, on, r.Km, r.Hours, r.Title, r.SourceID, id)
-			case errors.Is(err, sql.ErrNoRows):
+			if isNew {
 				added++
-				_, err = tx.ExecContext(ctx, "INSERT INTO rides (bike_id, ridden_on, km, hours, title, source_id, wet, wet_known) VALUES (?, ?, ?, ?, ?, ?, 0, 0)",
-					bikeID, on, r.Km, r.Hours, r.Title, r.SourceID)
 			}
-			if err != nil {
-				return err
-			}
+			done[r.ID] = true
+			out = append(out, r)
 		}
 		return nil
 	})
-	return added, updated, err
+	return out, added, err
+}
+
+// savedRide finds the ride that a change is about, or gives an empty one. Two
+// rides of the same length on one day, such as there and back, are two: one that
+// this list has already used is not taken again.
+func savedRide(ctx context.Context, tx *sql.Tx, c RideChange, used map[int64]bool) (r maintenance.Ride, err error) {
+	source := strings.TrimSpace(c.SourceID)
+	found, err := collect(ctx, tx, scanRide, selectRides+"WHERE r.id = ? OR (r.source_id <> '' AND r.source_id = ?)", c.ID, source)
+	switch {
+	case err != nil:
+		return r, err
+	case len(found) > 1:
+		return r, errors.New("that ride id belongs to another saved ride")
+	case len(found) == 1 && (c.ID == 0 || found[0].ID == c.ID):
+		return found[0], nil
+	case c.ID != 0:
+		return r, fmt.Errorf("ride %d: %w", c.ID, ErrNotFound)
+	case c.On == nil || c.Km == nil:
+		return r, nil
+	}
+	found, err = collect(ctx, tx, scanRide, selectRides+`WHERE b.name = ? AND r.ridden_on = ? AND abs(r.km - ?) < 0.05
+		AND (r.source_id = '' OR ? = '') ORDER BY r.id`, strings.TrimSpace(c.Bike), dateOrNil(c.On), *c.Km, source)
+	for _, f := range found {
+		if !used[f.ID] {
+			return f, err
+		}
+	}
+	return r, err
+}
+
+func writeRide(ctx context.Context, tx *sql.Tx, r maintenance.Ride) (maintenance.Ride, error) {
+	bikeID, bike, err := findBike(ctx, tx, r.Bike)
+	if err != nil {
+		return r, err
+	}
+	r.Bike = bike
+	var id any
+	if r.ID != 0 {
+		id = r.ID
+	}
+	w := r.Weather
+	err = tx.QueryRowContext(ctx, `
+		INSERT INTO rides (id, bike_id, ridden_on, km, hours, title, wet, wet_known, note, source_id, condition, temperature_c, humidity, wind_ms)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT (id) DO UPDATE SET bike_id = excluded.bike_id, ridden_on = excluded.ridden_on, km = excluded.km, hours = excluded.hours,
+			title = excluded.title, wet = excluded.wet, wet_known = excluded.wet_known, note = excluded.note, source_id = excluded.source_id,
+			condition = excluded.condition, temperature_c = excluded.temperature_c, humidity = excluded.humidity, wind_ms = excluded.wind_ms
+		RETURNING id`,
+		id, bikeID, r.On.Format(maintenance.DateLayout), r.Km, r.Hours, r.Title, r.Wet, r.WetKnown, r.Note, r.SourceID,
+		w.Condition, w.TemperatureC, w.Humidity, w.WindMs).Scan(&r.ID)
+	return r, err
 }
 
 // Rides lists the logged rides, newest first. An empty bike means all of them.
