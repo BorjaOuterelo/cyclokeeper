@@ -27,6 +27,7 @@ func ParseReason(s string) (string, error) {
 type Use struct {
 	ID         int64
 	Bike       string
+	Type       string     // what it was then, as a tyre can move from front to rear; empty is as now
 	FittedOn   *time.Time // nil if unknown, such as parts the bike came with
 	FittedKm   *float64   // the bike's odometer when fitted
 	RemovedOn  *time.Time
@@ -39,8 +40,8 @@ type Use struct {
 
 // Part is one physical part. It can move between bikes or wait on the shelf.
 type Part struct {
-	ID        int64 // permanent, and shown to the rider as #ID
-	Type      string
+	ID        int64  // permanent, and shown to the rider as #ID
+	Type      string // for one that fits at both ends of a bike, the end where it is or was last
 	Name      string // the rider's own label, such as "Chain 2"
 	Brand     string
 	Model     string
@@ -86,6 +87,12 @@ func (p Part) Label() string {
 		label += " (" + details + ")"
 	}
 	return label
+}
+
+// As is the part as it was in one of its uses: a front tyre, if it was in front.
+func (p Part) As(u Use) Part {
+	p.Type = cmp.Or(u.Type, p.Type)
+	return p
 }
 
 // Fitted returns the open use on the part's own bike, if it is on one.
@@ -157,10 +164,11 @@ func Lives(parts []Part) []Life {
 	}
 	var all []sum
 	add := func(p Part, model string) {
-		i := slices.IndexFunc(all, func(s sum) bool { return s.Type == p.Type && s.Model == model })
+		kind := p.lifeType()
+		i := slices.IndexFunc(all, func(s sum) bool { return s.Type == kind && s.Model == model })
 		if i < 0 {
 			i = len(all)
-			all = append(all, sum{Life: Life{Type: p.Type, Model: model}})
+			all = append(all, sum{Life: Life{Type: kind, Model: model}})
 		}
 		s := &all[i]
 		if reason := p.Uses[len(p.Uses)-1].Reason; reason != "" && reason != "worn" && reason != "damaged" {
@@ -188,10 +196,11 @@ func Lives(parts []Part) []Life {
 		add(p, "")
 		if model := p.model(); model != "" {
 			add(p, model)
-			if models[p.Type] == nil {
-				models[p.Type] = map[string]bool{}
+			kind := p.lifeType()
+			if models[kind] == nil {
+				models[kind] = map[string]bool{}
 			}
-			models[p.Type][model] = true
+			models[kind][model] = true
 		}
 	}
 	var out []Life
@@ -204,6 +213,17 @@ func Lives(parts []Part) []Life {
 		return cmp.Or(cmp.Compare(a.Type, b.Type), cmp.Compare(a.Model, b.Model))
 	})
 	return out
+}
+
+// lifeType tells apart the front and the rear, which do not wear alike, and the
+// parts that were at both ends.
+func (p Part) lifeType() string {
+	for _, u := range p.Uses {
+		if p.As(u).Type != p.Type {
+			return eitherEnd(p.Type) + ", at both ends"
+		}
+	}
+	return p.Type
 }
 
 func (p Part) model() string { return strings.TrimSpace(p.Brand + " " + p.Model) }

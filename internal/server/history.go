@@ -213,7 +213,12 @@ func (t *tools) partChanges(parts []maintenance.Part, in historyIn, known knownO
 			if u.Borrowed || (key(in.Bike) != "" && key(u.Bike) != key(in.Bike)) {
 				continue
 			}
-			o := partChangeOut{PartID: p.ID, Part: p.Label(), Type: p.Type, Bike: u.Bike, FittedOn: dateString(u.FittedOn),
+			then := p.As(u) // asked for the front, a tyre counts only while it was there
+			then.Uses = nil
+			if like, err := maintenance.PartsLike([]maintenance.Part{then}, in.Job); err == nil && len(like) == 0 {
+				continue
+			}
+			o := partChangeOut{PartID: p.ID, Part: then.Label(), Type: then.Type, Bike: u.Bike, FittedOn: dateString(u.FittedOn),
 				RemovedOn: dateString(u.RemovedOn), OnNow: u.DistanceKm == nil, Days: u.Days(today), Reason: u.Reason}
 			if u.DistanceKm != nil {
 				o.Km = round(*u.DistanceKm)

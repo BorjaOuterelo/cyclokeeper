@@ -93,6 +93,10 @@ The answer has the average, the shortest and the longest, in km and days. Only p
 
 Every part gets a permanent number, such as #12, so two chains of the same model never get mixed up. Note the price and the seller to remember what you paid and where to order it again. Say why a part came off, and later you can ask how long your tyres last.
 
+Tyres, brakes, pads and cables can move between front and rear. They keep their km, and the history says where they were when:
+
+> I swapped the tyres of the road bike front to rear today, at 9,500 km.
+
 Bought a spare? Say which bike it is for, and it waits on the shelf until you fit it. When the one on the bike is due, the answer names it:
 
 > I bought a new chain for the road bike, 32 euros. Keep it as a spare.
@@ -239,12 +243,12 @@ In an assistant that can run scheduled tasks with your connectors, schedule this
 | `show_bike` | Shows one bike: what it is like, its parts, what is due, km and costs per year, and its diary |
 | `save_bike` | Adds a bike, saves its details, renames it or retires it |
 | `list_parts` | Lists parts with their km and days, the services done on them and how long each lasted, all of them or one type. Without an odometer of today, it gives the km by the last one known |
-| `fit_part` | Puts a part on, taking off the one it replaces |
+| `fit_part` | Puts a part on, taking off the one it replaces, or moves it between front and rear |
 | `fit_set` | Swaps a whole set, such as winter wheels, or puts one together |
 | `remove_part` | Takes a part off |
 | `import_parts` | Brings in a whole parts list, a new spare for the shelf, or a part's earlier use |
 | `update_part` | Changes a part's details, set or replacement reminder |
-| `correct_use` | Corrects the dates or km of a part on a bike |
+| `correct_use` | Corrects the dates, km or end (front or rear) of a part on a bike |
 | `merge_parts` | Joins entries that are really one part |
 | `delete_part` | Removes a part entered by mistake |
 | `share_parts` | Shares parts between two bikes, or a bike and a trainer |

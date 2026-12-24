@@ -301,6 +301,10 @@ ALTER TABLE jobs ADD COLUMN limit_unit TEXT NOT NULL DEFAULT '';
 ALTER TABLE jobs ADD COLUMN figures_from TEXT NOT NULL DEFAULT '';
 DELETE FROM undo_log;
 DELETE FROM changes;
+`, `
+-- A tyre can move from front to rear, so each use says what the part was then.
+ALTER TABLE part_uses ADD COLUMN type TEXT NOT NULL DEFAULT '';
+UPDATE part_uses SET type = (SELECT type FROM parts WHERE id = part_id);
 `}
 
 // Store is safe for concurrent use.

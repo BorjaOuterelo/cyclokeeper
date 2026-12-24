@@ -318,7 +318,7 @@ func (l *logbook) partJobDue(j maintenance.Job, ahead *forecast) dueOut {
 func (l *logbook) spares(bike string, slot maintenance.Slot) []maintenance.Part {
 	var out []maintenance.Part
 	for _, p := range l.parts {
-		if p.Slot() == slot && p.SpareFor(bike) {
+		if slot.Takes(p) && p.SpareFor(bike) {
 			out = append(out, p)
 		}
 	}

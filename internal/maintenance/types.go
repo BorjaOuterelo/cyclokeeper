@@ -49,6 +49,24 @@ func ParsePartType(s string) (string, error) {
 	return PartTypes[i], nil
 }
 
+// Parts that fit at both ends of a bike, so they can move from one to the other.
+var bothEnds = []string{"Brake", "Brake Cable", "Brake Lever", "Brake Pads", "Brake Rotor", "Shifter Cable", "Tire"}
+
+// eitherEnd is a type without its end, or empty if it belongs to one end only.
+func eitherEnd(t string) string {
+	kind := strings.TrimPrefix(strings.TrimPrefix(t, "Front "), "Rear ")
+	if kind == t || !slices.Contains(bothEnds, kind) {
+		return ""
+	}
+	return kind
+}
+
+// SameKind says if a part of one type can be used as the other: they are the
+// same, or a front and a rear one of something that fits at both ends.
+func SameKind(a, b string) bool {
+	return a == b || (eitherEnd(a) != "" && eitherEnd(a) == eitherEnd(b))
+}
+
 // Slot is a place on a bike that holds one part at a time.
 type Slot struct {
 	Type string
@@ -63,14 +81,20 @@ func (p Part) Slot() Slot {
 	return Slot{Type: Other, Name: strings.ToLower(strings.TrimSpace(p.Name))}
 }
 
-// PartsLike picks the parts that a rider's word stands for: a type, or the name
-// of another part. It fails if there is no such type or name.
+// Takes says if a part could go in this place, as a rear tyre can in front.
+func (s Slot) Takes(p Part) bool {
+	return p.Slot() == s || (s.Type != Other && SameKind(s.Type, p.Type))
+}
+
+// PartsLike picks the parts that a rider's word stands for: a type that they are
+// or once were, or the name of another part. It fails if there is no such type or name.
 func PartsLike(parts []Part, s string) ([]Part, error) {
 	types, err := PartTypesLike(s)
 	var out []Part
 	for _, p := range parts {
 		called := err != nil && p.Type == Other && (strings.EqualFold(strings.TrimSpace(s), p.Name) || len(SimilarNames(s, []string{p.Name})) > 0)
-		if called || slices.Contains(types, p.Type) {
+		was := slices.ContainsFunc(p.Uses, func(u Use) bool { return slices.Contains(types, u.Type) })
+		if called || was || slices.Contains(types, p.Type) {
 			out = append(out, p)
 		}
 	}

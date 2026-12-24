@@ -42,6 +42,7 @@ func (t *tools) otherOdometers(ctx context.Context, in []odometerIn) (maintenanc
 type useOut struct {
 	ID         int64    `json:"use_id" jsonschema:"for correct_use"`
 	Bike       string   `json:"bike"`
+	As         string   `json:"as,omitempty" jsonschema:"what it was then, if it was at the other end of the bike"`
 	Shared     bool     `json:"shared,omitempty" jsonschema:"km added by another bike that shares the part"`
 	FittedOn   string   `json:"fitted_on,omitempty"`
 	FittedAtKm *float64 `json:"fitted_at_km,omitempty"`
@@ -110,6 +111,9 @@ func (t *tools) toPartOut(p maintenance.Part, odometers maintenance.Odometers) p
 		o := useOut{ID: u.ID, Bike: u.Bike, Shared: u.Borrowed, Reason: u.Reason, FittedOn: dateString(u.FittedOn), RemovedOn: dateString(u.RemovedOn), FittedAtKm: u.FittedKm}
 		if u.DistanceKm != nil {
 			o.DistanceKm = round(*u.DistanceKm)
+		}
+		if was := p.As(u).Type; was != p.Type {
+			o.As = was
 		}
 		out.Uses = append(out.Uses, o)
 	}
@@ -354,7 +358,7 @@ type fitPartIn struct {
 	Others       []odometerIn `json:"other_odometers,omitempty" jsonschema:"total km at that moment of the bikes that share this type of part, as list_jobs shows, and of the bike the part comes from if it moves"`
 	PartID       int64        `json:"part_id,omitempty" jsonschema:"a part from list_parts, on the shelf or on another bike; omit for a new part"`
 	SameAs       int64        `json:"same_as,omitempty" jsonschema:"for a new part just like another: that part's id, to copy its type, brand, model, weight and reminder"`
-	Type         string       `json:"type,omitempty" jsonschema:"for a new part, such as Chain, Cassette, Front Tire or Rear Brake Pads; if there is no such type, Other with a name that says what it is"`
+	Type         string       `json:"type,omitempty" jsonschema:"for a new part, such as Chain, Cassette, Front Tire or Rear Brake Pads; if there is no such type, Other with a name that says what it is. With part_id, the place it goes to: Rear Tire moves a front tyre to the rear, and it keeps its km"`
 	Date         string       `json:"date,omitempty" jsonschema:"day it was fitted, YYYY-MM-DD; today if omitted"`
 	DateUnknown  bool         `json:"date_unknown,omitempty" jsonschema:"true if it was there from the beginning or nobody knows"`
 	KeepPrevious bool         `json:"keep_previous,omitempty" jsonschema:"true to shelve the part it replaces for later use; otherwise that part is retired"`
@@ -587,6 +591,7 @@ func (t *tools) importParts(ctx context.Context, _ *mcp.CallToolRequest, in impo
 type correctUseIn struct {
 	PartID     int64      `json:"part_id" jsonschema:"id from list_parts"`
 	UseID      int64      `json:"use_id" jsonschema:"which stretch, from list_parts"`
+	Type       *string    `json:"type,omitempty" jsonschema:"what it really was in that stretch, such as Rear Tire if it was entered as Front Tire; if it moved since, use fit_part"`
 	FittedOn   string     `json:"fitted_on,omitempty" jsonschema:"YYYY-MM-DD"`
 	FittedKm   *float64   `json:"fitted_at_km,omitempty" jsonschema:"the bike's total km when it was fitted; only while it is still on the bike"`
 	RemovedOn  string     `json:"removed_on,omitempty" jsonschema:"YYYY-MM-DD; only for a finished stretch"`
@@ -596,7 +601,7 @@ type correctUseIn struct {
 }
 
 func (t *tools) correctUse(ctx context.Context, _ *mcp.CallToolRequest, in correctUseIn) (*mcp.CallToolResult, checkedPartOut, error) {
-	c := store.UseChange{FittedKm: in.FittedKm, DistanceKm: in.DistanceKm, Reason: (*string)(in.Reason), Clear: texts(in.Clear)}
+	c := store.UseChange{FittedKm: in.FittedKm, DistanceKm: in.DistanceKm, Reason: (*string)(in.Reason), Type: in.Type, Clear: texts(in.Clear)}
 	var err error
 	if c.FittedOn, err = t.optionalDate(in.FittedOn); err != nil {
 		return nil, checkedPartOut{}, err

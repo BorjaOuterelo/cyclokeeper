@@ -59,6 +59,9 @@ func (s *Store) MergeParts(ctx context.Context, into int64, others []int64, job 
 		}}); err != nil {
 			return err
 		}
+		if err := settleType(ctx, tx, into); err != nil {
+			return err
+		}
 		p, err := onePart(ctx, tx, into)
 		if err == nil {
 			out = *p
@@ -74,7 +77,7 @@ func combine(parts []maintenance.Part) (maintenance.Part, error) {
 	m.Uses = nil
 	onBike := 0
 	for i, p := range parts {
-		if p.Type != m.Type {
+		if !maintenance.SameKind(p.Type, m.Type) {
 			return m, fmt.Errorf("%s is a %s and %s is a %s", m.Label(), strings.ToLower(m.Type), p.Label(), strings.ToLower(p.Type))
 		}
 		if slices.ContainsFunc(p.Uses, func(u maintenance.Use) bool { return u.DistanceKm == nil }) {

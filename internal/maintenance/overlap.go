@@ -37,14 +37,16 @@ func Overlaps(parts []Part) []Overlap {
 	for _, p := range parts {
 		for _, u := range p.Uses {
 			if u.FittedOn != nil && (u.RemovedOn != nil || u.DistanceKm == nil) {
-				all = append(all, stretch{p, u})
+				all = append(all, stretch{p.As(u), u})
 			}
 		}
 	}
 	var out []Overlap
 	for i, a := range all {
 		for _, b := range all[i+1:] {
-			if a.part.Slot() != b.part.Slot() || a.Bike != b.Bike {
+			// A part cannot be in two places of a bike either.
+			samePlace := a.part.Slot() == b.part.Slot() || a.part.ID == b.part.ID
+			if !samePlace || a.Bike != b.Bike {
 				continue
 			}
 			from, until := *a.FittedOn, a.RemovedOn
